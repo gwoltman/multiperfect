@@ -30,7 +30,8 @@ SEED = "RandomSeed=12345\n"
 PRODUCTION_INI = (ROOT / "configs" / "mpfn.ini").read_text() + SEED
 WIDE_INI = ("LastName=Woltman\nStrategy=4\nDefaultPrune=6.0\n"
             "SettleCount=3000\nConflictCheckCount=20\n" + SEED)
-MPFN_DATA = ["chains168.db", "subst.db", "mpfn.srt"]
+# mpfn reads its list of known MPFNs from "mpfn.srt"; data/mpfn.db is that list.
+MPFN_DATA = ["chains168.db", "subst.db", ("mpfn.db", "mpfn.srt")]
 
 # name -> list of steps; each step runs a program and checks one output.
 CASES = {
@@ -65,7 +66,8 @@ def normalize(text):
 
 def run_step(step, bin_dir, work, timeout):
     for name in step["data"]:
-        shutil.copy(DATA / name, work / name)
+        src, dst = name if isinstance(name, tuple) else (name, name)
+        shutil.copy(DATA / src, work / dst)
     if "ini" in step:
         (work / "mpfn.ini").write_text(step["ini"])
     exe = bin_dir / (step["prog"] + EXE)

@@ -1817,17 +1817,14 @@ std::ostream& operator<< (std::ostream &os, search_state &ss)
 		if (it->second == 0) continue;
 		sortarray[n].prime = prime_database.get_prime_string (it->first);
 		sortarray[n++].power = it->second;
-		ID i = it->first, pow = it->second;
-//if (pow > 2000){
-//	ss.work_on_queue();
-//	Powers.clear();
-//	ss.make_powers_map2 (Powers);
-//}
+		// pow is negative or has no sigma chain when printing an unbalanced (non-winner) state
+		ID i = it->first;
+		int pow = it->second;
 		if (pow >= 2) {
 			sigma_chain *sc;
 			ID	*p;
-			sc = sigma_chain_database.get_sigma_chain (i, pow);
-			for (p = sc->get_large_list (); *p; p++) {
+			sc = prime_database.carefully_get_sigma_chain (i, pow);
+			if (sc != NULL) for (p = sc->get_large_list (); *p; p++) {
 				sortarray[n].prime = big_prime_database.get_prime_string (*p);
 				sortarray[n++].power = 1;
 			}
@@ -4011,7 +4008,9 @@ int __cdecl main (int argc, char *argv[])
 	HEURISTICS_BEFORE_PREP = IniGetInt (INI_FILE, "EarlyHeuristics", 1);
 	IniGetString (INI_FILE, "DefaultPrune", buf, sizeof (buf), "2.0");
 	IniGetString (INI_FILE, "DefaultPruneHi", buf2, sizeof (buf2), buf);
-	IniGetString (INI_FILE, "DefaultPruneLo", buf, sizeof (buf), buf);
+	{	char default_prune[20];		// The default must not be the output buffer (overlapping strcpy)
+		strcpy (default_prune, buf);
+		IniGetString (INI_FILE, "DefaultPruneLo", buf, sizeof (buf), default_prune); }
 	for (i = 0; i < SEARCH_DEPTH; i++) {
 		char	str[20], override[20];
 		HSEARCH_LO[i] = (float) atof (buf);

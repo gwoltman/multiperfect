@@ -42,6 +42,10 @@ foreach(case verify refind refind_wide search chainbuild)
             --bin-dir $<TARGET_FILE_DIR:mpfn> --case ${case})
 endforeach()
 
+# Every known MPFN checked with exact arithmetic, independently of the chain database (~45 s)
+add_test(NAME data_mpfn
+  COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/verify_mpfn.py ${CMAKE_SOURCE_DIR}/data/mpfn.db)
+
 # Arithmetic consistency of the raw and processed sigma chain data
 add_test(NAME data_chains
   COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/check_chains.py

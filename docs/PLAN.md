@@ -12,7 +12,17 @@ The pre-cleanup working directory was backed up as `starting_point/` (read-only,
 | `massage.cpp`, `massage1.cpp` (top level) | | Current chain builder (2021, 168 + 30 "additional" small primes). `mpfn/` copies are 2011. |
 
 Data: `chains` (raw Sorli factorizations) → `massage` → `chains.tmp` → `massage1` → `chains168.db` (12,298 chains).
-`mpfn.db` (top level, Sep 2022, 5880 lines) is the newest MPFN list; the program reads `mpfn.srt` (5370, Apr 2021).
+`mpfn.db` (top level, Sep 2022, 5880 lines) is the newest MPFN list and the one this repo keeps; the program
+reads it under the name `mpfn.srt`. The old `mpfn.srt` (5370, Apr 2021) was dropped: it is the 5366 valid entries
+of `mpfn.db` plus 4 entries that are **not MPFNs** (see below).
+
+**Known MPFN verification** — `tools/verify_mpfn.py` (ctest `data_mpfn`) checks every entry with exact arithmetic,
+independently of the chain database: factors prime (Miller-Rabin), primes increasing, σ(n)/n an integer.
+* `mpfn.db`: all 5880 verified, no duplicates (k=3: 6, 4: 36, 5: 65, 6: 245, 7: 516, 8: 1136, 9: 2164,
+  10: 1710, 11: 2). `mpfn -v` independently agrees on every entry.
+* The 4 entries `mpfn -v` always rejected in the old `mpfn.srt` (lines 2324, 2326, 2693, 3385, all k=9) have
+  σ(n)/n = 9·2^26/67100673 = 9·σ(8191)²/σ(8191²): each received σ(8191) twice but lists 8191 once. They
+  are outputs of an old run with an undetected 8191 collision. 8191 is Medium in today's chain database.
 
 `data/chains` is the larger raw file plus the three chains only the older file had (163^12, 260191^1,
 260191^2; the last two are used by `chains168.db`), so it is a superset of both.
@@ -55,7 +65,7 @@ Medium again. Reintroducing such caps is the job of the chainbuild power-limit o
 classify Medium/Big after capping.
 
 Baseline (MSVC 14.44 /O2 /arch:AVX2, this machine):
-* `-v` verifies 5366/5370 (4 FAIL — entries `chains168.db` cannot express) in 0.7 s.
+* `-v` verifies all 5880 entries of `mpfn.db` in about 1 s.
 * Search 2^399, depth 8, your mpfn.ini: ~270 finish_search/s on one core, ~1% "Good".
 
 ## How it actually works (corrections to fuzzy memory in bold)
@@ -76,6 +86,12 @@ Baseline (MSVC 14.44 /O2 /arch:AVX2, this machine):
   first `work_on_queue` writes it, so runs with a fixed RandomSeed were *not reproducible* (ASLR changes
   the garbage). Now zero-initialized, as is `strategy_2`'s `semis_changed`. This is the only behavior
   change from the 2022 code; goldens were captured after it.
+* **Fixed:** `mpfn -r` crashed (access violation) on the full 5880 list. Printing a non-winner state
+  (`operator<<`) stored a prime's power in an unsigned 16-bit `ID`; a negative medium power wrapped to
+  ~65535 and `get_sigma_chain` read far outside its array, with no check for a missing chain either.
+  Found with `/fsanitize=address`. Also fixed an overlapping `strcpy` in the DefaultPruneLo ini lookup.
+  Neither fix changes the output of any run that did not crash (checked against the previous goldens),
+  and ASan is clean on every test mode.
 * `STDEVS` for prime 13, segment 95.8→127.5: endpoint `0.2301245` — almost surely a typo for `0.02301245`. Combined with the pow2 clamp, **prime-13 pruning is ~10× too loose for every large-2^k search**. (Changes search behavior — will not "fix" silently.)
 * `score_it` STRICT_SCORING: `#elif SEARCH_DEPTH >= 7` comes before `>= 8`, so prime 23 is never weighted at depth 8.
 * `strategy_2`: `semis_changed` read uninitialized on first iteration.
@@ -89,8 +105,8 @@ Baseline (MSVC 14.44 /O2 /arch:AVX2, this machine):
 * Sources converted to UTF-8/LF (comment-only change), license headers → MIT.
 * Golden tests (`ctest`, ~16 s): verify, refind (production ini), refind with wide pruning, full 2^61..2^70
   search (finds 2 MPFNs), chain builder. Deterministic across repeated runs.
-* Baseline quality metrics (seed 12345): production-ini refind finds 330/5366 (4957 pruned);
-  wide-prune refind finds **4439/5366 (82.7%)** — the number algorithm work should move.
+* Baseline quality metrics (seed 12345, all 5880 known MPFNs): production-ini refind finds 351 (5425 pruned);
+  wide-prune refind finds **4712/5880 (80.1%)** — the number algorithm work should move.
 * Baseline speed: 2^399 depth 8 ≈ 270 finish_search/s, one core.
 * Goldens depend on MSVC `rand()`; phase 1 replaces it with an explicit LCG (same sequence) so tests are portable.
 
