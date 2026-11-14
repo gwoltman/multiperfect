@@ -108,7 +108,8 @@ Baseline (MSVC 14.44 /O2 /arch:AVX2, this machine):
 * Baseline quality metrics (seed 12345, all 5880 known MPFNs): production-ini refind finds 351 (5425 pruned);
   wide-prune refind finds **4712/5880 (80.1%)** — the number algorithm work should move.
 * Baseline speed: 2^399 depth 8 ≈ 270 finish_search/s, one core.
-* Goldens depend on MSVC `rand()`; phase 1 replaces it with an explicit LCG (same sequence) so tests are portable.
+* `rand()` replaced by a built-in LCG with MSVC's sequence (goldens unchanged), so tests are portable.
+* `search_high` golden: full 2^373·3^107 tree under tight pruning, covering wac-a-mole at large 2^k.
 
 **Phase 1 — cleanup** (bit-exact)
 * Runtime config: command line + ini for SEARCH_DEPTH, strategy, prune table, settle counts, data paths. SEARCH_DEPTH becomes a runtime value ≤ a compiled max; the small-prime bit layout is generated from a table instead of hand-coded constants.
