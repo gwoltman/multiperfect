@@ -46,13 +46,12 @@ CASES = {
     # A complete small search (2^61..2^70) that finds two MPFNs.
     "search": [dict(prog="mpfn", args=["61", "70"], ini=PRODUCTION_INI + "Stats=500\n",
                     data=MPFN_DATA, golden="search.txt.gz")],
-    # Sigma chain builder.  Its output does not exactly match data/chains168.db,
-    # which was hand-edited after generation.
+    # Sigma chain builder.  data/chains168.db must be exactly what it produces.
     "chainbuild": [
         dict(prog="massage", args=[], data=["chains"], stdout="chains.tmp",
              golden="chainbuild_massage.txt.gz"),
         dict(prog="massage1", args=[], data=[], stdout="chains168.db",
-             golden="chainbuild_massage1.txt.gz"),
+             golden="chainbuild_massage1.txt.gz", matches_data="chains168.db"),
     ],
 }
 
@@ -90,6 +89,12 @@ def check_case(name, bin_dir, update, keep, timeout):
             if rc != want_rc:
                 print(f"FAIL {label}: exit code {rc}, expected {want_rc}")
                 ok = False
+            if "matches_data" in step:
+                data_file = DATA / step["matches_data"]
+                if normalize(data_file.read_text()) != out:
+                    print(f"FAIL {label}: output differs from data/{data_file.name} "
+                          "(rebuild it with massage + massage1)")
+                    ok = False
             if update:
                 golden.parent.mkdir(parents=True, exist_ok=True)
                 # mtime=0 keeps the .gz bytes identical when the content is unchanged

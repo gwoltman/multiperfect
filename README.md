@@ -53,7 +53,7 @@ constants in `src/mpfn/mpfn.cpp`; making them runtime options is phase 1 of the 
 | File | Contents |
 |---|---|
 | `data/chains` | Raw sigma chain factorizations (much of it from Ron Sorli). |
-| `data/chains168.db` | Processed sigma chains for 168 small primes, read by `mpfn`. Built by `massage` + `massage1`, then hand-edited. |
+| `data/chains168.db` | Processed sigma chains for 168 small primes, read by `mpfn`. Exactly the output of `massage` + `massage1` on `data/chains` (checked by the tests). |
 | `data/subst.db` | Substitutions that convert near-misses into MPFNs. |
 | `data/mpfn.srt` | Known MPFNs (2021), read by `mpfn`. |
 | `data/mpfn.db` | Known MPFNs, newest list (2022, 5880 entries). |

@@ -24,17 +24,19 @@ and every processed chain satisfies small·∏q = σ(p^e)·∏(q+1) over its Med
   `79,126517`, `3^2 × 37`, `181 .2273`), five σ(p^6) values with lost digits (1277, 1291, 1297, 1409,
   1439), `3.337…` for `43.337…` in 1693^6, a wrong `for` line in 547^8, and a wrong σ(709^7).
   Corrections were computed with `tools/make_raw_chain.py` (Pollard rho + Miller-Rabin).
-* `chains168.db` had **14 inconsistent chains** (2^372 223^12 227^10 263^9 349^9 547^8 1171^7 1277^6 1291^6
-  1297^6 1409^6 1439^6 1693^6 139921^2). Only those 14 blocks were replaced with rebuilt ones, so the hand
-  edits are kept. Effects: 5 chains only had a wrong big-prime value (printing only); 1171^7 was missing
-  Med primes; 8 had wrong small-prime powers — notably **2^372, so any search starting at 2^372 used a
-  wrong chain**. Verify mode reads the same database, so it could never have caught this.
-* All mpfn goldens are byte-identical before and after — none of the 14 chains is used by the known
-  MPFNs or by the 2^61..2^70 search.
+* The 2021 `chains168.db` had **14 inconsistent chains** (2^372 223^12 227^10 263^9 349^9 547^8 1171^7
+  1277^6 1291^6 1297^6 1409^6 1439^6 1693^6 139921^2): 5 only had a wrong big-prime value (printing only),
+  1171^7 was missing Med primes, 8 had wrong small-prime powers — notably **2^372, so any search starting
+  at 2^372 used a wrong chain**. Verify mode reads the same database, so it could never have caught this.
 
-`chains168.db` is still the data of record: `massage` + `massage1` now complete on the fixed raw file
-(12,374 consistent chains), but the shipped file was hand-edited after generation. Compared with a fresh
-rebuild, the *only* differences are:
+**`chains168.db` is now exactly what `massage` + `massage1` produce from `data/chains`** (12,374
+chains; the `golden_chainbuild` test fails if they ever differ, and `data_chains` checks the arithmetic
+and the Big-prime rule). All mpfn goldens were byte-identical across both data changes: the known MPFNs
+and the 2^61..2^70 search never touch the chains involved, so the tests do not show the effect on large
+searches.
+
+The 2021 file had been hand-edited after generation. Compared with today's rebuild, the *only*
+differences were:
 * 19 top-exponent chains removed (101^15 137^14 163^12 211^14 251^10 271^11 331^11 523^9 593^7 599^7
   617^8 631^8 641^7 673^8 709^7 743^7 859^7 877^7 3079^6) plus the ^1/^2 (^1–^4) chains of 26 medium primes.
 * 14 primes moved Med → Big (7649 19927 27743 29077 30367 31249 36013 38047 40751 49669 70207 170603 386083,
@@ -43,14 +45,14 @@ rebuild, the *only* differences are:
 **The Big-prime rule** behind those edits: mpfn never checks Big primes for collisions, and an MPFN uses
 only one power of each prime, so a prime is safe as Big exactly when every chain containing it has the
 same base (19927 is only in 3^53/3^107/3^161/3^215). Each demotion was enabled by removing one chain
-(101^15 freed 7649, 859^7 freed 19927, …). `check_chains.py` now enforces the rule; the shipped file
-satisfied it exactly. A Med prime with no chains of its own is fine (385 exist): at power 1 its σ(q) is
-already folded into the parent chain, and a collision makes `work_on_queue` report "Sigma chain not found"
-and mark the state conflicted, so the candidate is rejected rather than mis-reported.
+(101^15 freed 7649, 859^7 freed 19927, …). `check_chains.py` now enforces the rule; the 2021 file
+satisfied it exactly. A Med prime with no chains of its own is fine: at power 1 its σ(q) is already
+folded into the parent chain, and a collision makes `work_on_queue` report "Sigma chain not found" and
+mark the state conflicted, so the candidate is rejected rather than mis-reported.
 
-39667 was restored to Med (in 3^250) with its ^1/^2 chains, because the corrected 263^9 chain contains it
-too, so it can now collide. Capturing the removals and demotions as explicit builder rules (demote when
-single-base; list of chains to drop) belongs in phase 1.
+Those edits are **not** in today's file: the 19 top-power chains are back and the demoted primes are
+Medium again. Reintroducing such caps is the job of the chainbuild power-limit options below, which must
+classify Medium/Big after capping.
 
 Baseline (MSVC 14.44 /O2 /arch:AVX2, this machine):
 * `-v` verifies 5366/5370 (4 FAIL — entries `chains168.db` cannot express) in 0.7 s.
@@ -105,7 +107,7 @@ Baseline (MSVC 14.44 /O2 /arch:AVX2, this machine):
   can then go too, which can cascade.
   * massage1 already implements this rule (`is_medium`: Medium if produced by ≥2 *medium* base primes,
     if one chain lists it twice, or if it has ≥10 sources). The rule is only correct if it runs **after**
-    the caps. The hand edits in `chains168.db` came from capping by hand afterwards: dropping the 19
+    the caps. The hand edits in the 2021 `chains168.db` came from capping by hand afterwards: dropping the 19
     top-power chains, then demoting the freed primes manually.
   * Evidence: dropping those 19 chains from `chains.tmp` *before* massage1 reproduces all the hand
     demotions automatically. The rest of the difference is raw data added after the database was built,
