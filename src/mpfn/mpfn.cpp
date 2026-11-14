@@ -179,16 +179,6 @@ using std::strstream;
 #define INI_FILE	"mpfn.ini"
 #include "inifiles.c"
 
-//#define TIMERS
-
-#ifdef TIMERS
-#include "timers.c"
-#else
-#define start_timer(x)
-#define end_timer(x)
-#define print_timer(x)
-#endif
-
 #define STRINGIFY(x) STRINGIFY2(x)
 #define STRINGIFY2(x) #x
 
@@ -211,43 +201,18 @@ using std::strstream;
 // #defines
 //
 
-// Treat small prime in multiples of 64 or 128 bit chunks
-//#define USE_POWER64
-#define USE_POWER128
-//#define USE_POWER256
-// For USE_POWER256, supported NUM_SMALL_PRIMES and not COMPRESSED_SMALL_PRIMES values are 30,62 (we can easily support more increments of 32)
-// For USE_POWER128, supported NUM_SMALL_PRIMES and not COMPRESSED_SMALL_PRIMES values are 30,46,62,78 (but we can easily support more multiples of 16)
-// For USE_POWER64, supported NUM_SMALL_PRIMES and not COMPRESSED_SMALL_PRIMES values are 30,38,62,78 (but we can easily support more multiples of 8)
 #define SEARCH_DEPTH			8
-//#define COMPRESSED_SMALL_PRIMES				// Set if small primes are compressed to less than 8 bits
-#define VERY_COMPRESSED_SMALL_PRIMES			// Set if small primes are aggressively compressed based on NET_POWER_STATS
 #define NUM_SMALL_PRIMES		168
-#define WAC_A_MOLE_LIMIT		43		// Valid values for not COMPRESSED_SMALL_PRIMES are 30,38,...,62.  Cannot exceed NUM_SMALL_PRIMES
+#define WAC_A_MOLE_LIMIT		43		// Cannot exceed NUM_SMALL_PRIMES
 #define NUM_WAC_A_MOLE_PRIMES		(WAC_A_MOLE_LIMIT-SEARCH_DEPTH-1)
 #define NUM_SEMI_SMALL_PRIMES		(NUM_SMALL_PRIMES-WAC_A_MOLE_LIMIT)
 #define NUM_LINEAR_SMALL_PRIMES		(NUM_SMALL_PRIMES-SEARCH_DEPTH-1)
 
-#if defined(VERY_COMPRESSED_SMALL_PRIMES)
 // Formula works for: 1st word (7 total), 2nd word (17 total), 3rd word (29 total), etc.
 #define NUM_SMALL_PRIME_WORDS		((NUM_SMALL_PRIMES+24)/16)
 #define NUM_WAC_A_MOLE_WORDS		((WAC_A_MOLE_LIMIT+24)/16)
 #define NUM_SEMIS_PER_BLOCK		16
-#elif defined(COMPRESSED_SMALL_PRIMES)
-// Formula works for: 1st word (7 total), 2nd word (16 total), 3rd word (26 total), etc.
-#define NUM_SMALL_PRIME_WORDS		((NUM_SMALL_PRIMES+11)/12)
-#define NUM_WAC_A_MOLE_WORDS		((WAC_A_MOLE_LIMIT+11)/12)
-#define NUM_SEMIS_PER_BLOCK		12
-#else
-#define NUM_SMALL_PRIME_WORDS		((NUM_SMALL_PRIMES+2)/8)
-#define NUM_WAC_A_MOLE_WORDS		((WAC_A_MOLE_LIMIT+2)/8)
-#define NUM_SEMIS_PER_BLOCK		8
-#endif
 
-#define STRICT_SCORING
-//#define TRY_LARGER_POWER_FIRST  -- this is broken
-//#define SSE_SCORING
-#define PEXT						// Define if PEXT instruction supported
-#define POPCNT						// Define if POPCNT instruction supported.  Added in Nehalem (Core i7).
 #define MAX_PRIME_DATABASE_SIZE		5000
 #define PRIME_DATABASE_SIZE		prime_database.get_num_ids()
 #define BIG_PRIME_DATABASE_SIZE		30000
@@ -256,10 +221,6 @@ using std::strstream;
 #define BIG_LIST_SIZE			10000
 #define SUBST_HASH_SIZE			32768
 //#define NET_POWER_STATS					// Output stats on min/max net powers
-
-//#define FLTCHK
-//#define COUNT_SUBST	- may be broken
-//#define DEPTH_TESTING
 
 float	HSEARCH_LO[SEARCH_DEPTH];
 float	HSEARCH_HI[SEARCH_DEPTH];
@@ -281,8 +242,6 @@ int	PRINT7 = 1;
 char	DISCOVERER[80] = {0};
 int	LINEAR_PASSES = 2;
 int	LINEAR_HYPERPOWER = 0;
-int	FULL_SEARCH_SCORE = 0;
-int	FULL_SEARCH_DEPTH = 0;
 unsigned int RANDOM_SEED = 0;
 int	STATS = 10000;
 int	HYPERPOWER = 0;
@@ -295,7 +254,6 @@ int	ONLY_POW3 = 0;
 int	START_POW3 = 0;
 
 uint64_t SCORE_MASK;			// Mask used to remove search primes and hyperpower from score_it
-__m128i	M128_ZERO_POWERS;
 
 int	SEARCHING = FALSE;
 int	TOTAL_GOOD = 0;
@@ -304,17 +262,6 @@ int	WOQ_DID_WORK = 0;
 
 char	refind_mpfn[8192];		// The MPFN we are trying to refind
 int	refind_multiplier;
-
-#ifdef DEPTH_TESTING
-int	good10 = 0, depth10 = 0;
-int	good9 = 0, depth9 = 0;
-int	good8 = 0, depth8 = 0;
-int	good7 = 0, depth7 = 0;
-int	good6 = 0, depth6 = 0;
-#define inc_depth(x)	x = x + 1
-#else
-#define inc_depth(x)
-#endif
 
 /* Handy macros */
 
@@ -493,16 +440,9 @@ int	NUM_KNOWN_MPFNS = 0;
 // Macros
 //
 
-#if defined(VERY_COMPRESSED_SMALL_PRIMES) || defined(COMPRESSED_SMALL_PRIMES)
 // set an LSB bit infor each byte=0x7F (code assumes byte never equals 0xFF)
 #define isgeneralized0x7F(x,addin,mask)	_pext_u64 (((x) + addin) ^ (x), (mask))
 #define is0x7F(x)			isgeneralized0x7F (x, 0x0101010101010101ULL, 0x8080808080808080ULL)
-#else
-// set top bit in byte if byte=0x7F (code assumes byte never equals 0xFF)
-#define is0x7F(x)	(((x) + 0x0101010101010101ULL) & (~(x) & 0x8080808080808080ULL))
-// set top bit in byte if byte!=0x7F (code assumes byte never equals 0xFF)
-#define isnot0x7F(x)	(is0x7F(x) ^ 0x8080808080808080ULL)
-#endif
 
 //81 80 7f 7e   +1
 //82 81 80 7f   &~x
@@ -613,11 +553,7 @@ uint64_t bfi64 (
 
 // Bitfield extract
 
-#ifdef PEXT
 #define bfe64(bitfield,offset,len)	_bextr_u64 (bitfield, offset, len)
-#else
-#define bfe64(bitfield,offset,len)	(((bitfield) >> (offset)) & ((1ULL << (len)) - 1ULL))
-#endif
 
 //
 // Classes
@@ -635,9 +571,6 @@ struct subst_part {
 };
 struct subst {
 	SPTR	next;
-#ifdef COUNT_SUBST
-	SPTR	count_next;
-#endif
 	unsigned char num_powers;
 	char	differences[SEARCH_DEPTH+1];
 	struct subst_part x[1];
@@ -647,16 +580,11 @@ SPTR subst_hash[SUBST_HASH_SIZE] = {0};
 inline int SHASH (int p2, int p3, int p5, int p7, int p11, int p13)
 { return ((p2 * 43669 + p3 * 130119 + p5 * 189767 + p7 * 17929 + p11 * 207079 + p13 * 239179) & (SUBST_HASH_SIZE-1)); }
 
-#ifdef COUNT_SUBST
-SPTR count_hash[32768] = {0};
-inline int CHASH (int p, int pow) { return ((p << 8) + pow); }
-#endif
 
 // Using PEXT instruction allows us to pack small_prime_powers very densely.
 // This array tells us which 64-bit word, bit offset and bit length each small prime occupies.
 
 const unsigned char bitfields[3*NUM_SMALL_PRIMES] = {
-#if defined(VERY_COMPRESSED_SMALL_PRIMES)
 	0,0,12,	0,12,12, 0,24,8, 0,32,8, 0,40,8, 0,48,8, 0,56,8,					// Primes 2,3,5, 7,11,13,17
 	1,0,7, 1,7,7, 1,14,6, 1,20,6, 1,26,6, 1,32,7, 1,39,7, 1,46,6, 1,52,6, 1,58,6,			//19,23,37,41,43, 29,31,47,53,59
 	2,0,6, 2,6,6, 2,12,5, 2,17,5, 2,22,5, 2,27,5, 2,32,6, 2,38,6, 2,44,5, 2,49,5, 2,54,5, 2,59,5,	//61,67,79,83,89,97, 71,73,101,103,107,109
@@ -669,43 +597,10 @@ const unsigned char bitfields[3*NUM_SMALL_PRIMES] = {
 	9,0,4, 9,4,4, 9,8,4, 9,12,4, 9,16,4, 9,20,4, 9,24,4, 9,28,4, 9,32,4, 9,36,4, 9,40,4, 9,44,4, 9,48,4, 9,52,4, 9,56,4, 9,60,4,
 	10,0,4, 10,4,4, 10,8,4, 10,12,4, 10,16,4, 10,20,4, 10,24,4, 10,28,4, 10,32,4, 10,36,4, 10,40,4, 10,44,4, 10,48,4, 10,52,4, 10,56,4, 10,60,4,
 	11,0,4, 11,4,4, 11,8,4, 11,12,4, 11,16,4, 11,20,4, 11,24,4, 11,28,4, 11,32,4, 11,36,4, 11,40,4, 11,44,4, 11,48,4, 11,52,4, 11,56,4, 11,60,4 };
-#elif defined(COMPRESSED_SMALL_PRIMES)
-	0,0,12,	0,12,12, 0,24,8,			0,32,8, 0,40,8, 0,48,8, 0,56,8,			// Primes 2,3,5, 7,11,13,17
-	1,4,7, 1,11,7, 1,18,7, 1,25,7,			1,32,7, 1,39,7, 1,46,6, 1,52,6, 1,58,6,		// 19,23,29,31, 37,41,43,47,53
-	2,2,6, 2,8,6, 2,14,6, 2,20,6, 2,26,6,		2,34,6, 2,40,6, 2,46,6, 2,52,6, 2,58,6,
-	3,2,6, 3,8,6, 3,14,6, 3,20,6, 3,26,6,		3,34,5, 3,39,5, 3,44,5, 3,49,5, 3,54,5, 3,59,5,
-	4,2,5, 4,7,5, 4,12,5, 4,17,5, 4,22,5, 4,27,5,	4,34,5, 4,39,5, 4,44,5, 4,49,5, 4,54,5, 4,59,5,
-	5,2,5, 5,7,5, 5,12,5, 5,17,5, 5,22,5, 5,27,5,	5,34,5, 5,39,5, 5,44,5, 5,49,5, 5,54,5, 5,59,5,
-	6,2,5, 6,7,5, 6,12,5, 6,17,5, 6,22,5, 6,27,5,	6,34,5, 6,39,5, 6,44,5, 6,49,5, 6,54,5, 6,59,5,
-	7,2,5, 7,7,5, 7,12,5, 7,17,5, 7,22,5, 7,27,5,	7,34,5, 7,39,5, 7,44,5, 7,49,5, 7,54,5, 7,59,5,
-	8,2,5, 8,7,5, 8,12,5, 8,17,5, 8,22,5, 8,27,5,	8,34,5, 8,39,5, 8,44,5, 8,49,5, 8,54,5, 8,59,5,
-	9,2,5, 9,7,5, 9,12,5, 9,17,5, 9,22,5, 9,27,5,	9,34,5, 9,39,5, 9,44,5, 9,49,5, 9,54,5, 9,59,5 };
-#else
-	0,0,16,	0,16,16,		0,32,8, 0,40,8,	0,48,8,	0,56,8,		// Primes 2,3, 5,7,11,13
-	1,0,8, 1,8,8, 1,16,8, 1,24,8,	1,32,8, 1,40,8, 1,48,8, 1,56,8,
-	2,0,8, 2,8,8, 2,16,8, 2,24,8,	2,32,8, 2,40,8, 2,48,8, 2,56,8,
-	3,0,8, 3,8,8, 3,16,8, 3,24,8,	3,32,8, 3,40,8, 3,48,8, 3,56,8,
-	4,0,8, 4,8,8, 4,16,8, 4,24,8,	4,32,8, 4,40,8, 4,48,8, 4,56,8,
-	5,0,8, 5,8,8, 5,16,8, 5,24,8,	5,32,8, 5,40,8, 5,48,8, 5,56,8,
-	6,0,8, 6,8,8, 6,16,8, 6,24,8,	6,32,8, 6,40,8, 6,48,8, 6,56,8,
-	7,0,8, 7,8,8, 7,16,8, 7,24,8,	7,32,8, 7,40,8, 7,48,8, 7,56,8,
-	8,0,8, 8,8,8, 8,16,8, 8,24,8,	8,32,8, 8,40,8, 8,48,8, 8,56,8,
-	9,0,8, 9,8,8, 9,16,8, 9,24,8,	9,32,8, 9,40,8, 9,48,8, 9,56,8 };
-#endif
 const uint64_t zerovals[12] = {
-#if defined(VERY_COMPRESSED_SMALL_PRIMES)
 	0x7F7F7F7F7F7FF7FFULL, 0x7DF7DFBF7DF7DFBFULL, 0x7BDEF7DF7BDEF7DFULL, 0x7777BDEF7777BDEFULL,
 	0x7777BDEF7777BDEFULL, 0x777777777777BDEFULL, 0x7777777777777777ULL, 0x7777777777777777ULL,
 	0x7777777777777777ULL, 0x7777777777777777ULL, 0x7777777777777777ULL, 0x7777777777777777ULL };
-#elif defined(COMPRESSED_SMALL_PRIMES)
-	0x7F7F7F7F7F7FF7FFULL, 0x7DF7DFBF7EFDFBF0ULL, 0x7DF7DF7C7DF7DF7CULL, 0x7BDEF7BC7DF7DF7CULL,
-	0x7BDEF7BC7BDEF7BCULL, 0x7BDEF7BC7BDEF7BCULL, 0x7BDEF7BC7BDEF7BCULL, 0x7BDEF7BC7BDEF7BCULL,
-	0x7BDEF7BC7BDEF7BCULL, 0x7BDEF7BC7BDEF7BCULL, 0x7BDEF7BC7BDEF7BCULL, 0x7BDEF7BC7BDEF7BCULL };
-#else
-	0x7F7F7F7F7FFF7FFFULL, 0x7F7F7F7F7F7F7F7FULL, 0x7F7F7F7F7F7F7F7FULL, 0x7F7F7F7F7F7F7F7FULL,
-	0x7F7F7F7F7F7F7F7FULL, 0x7F7F7F7F7F7F7F7FULL, 0x7F7F7F7F7F7F7F7FULL, 0x7F7F7F7F7F7F7F7FULL,
-	0x7F7F7F7F7F7F7F7FULL, 0x7F7F7F7F7F7F7F7FULL, 0x7F7F7F7F7F7F7F7FULL, 0x7F7F7F7F7F7F7F7FULL };
-#endif
 unsigned char inverse_bitfield_map[12][64];
 
 void init_inverse_bitfield_map ()
@@ -723,10 +618,6 @@ void init_inverse_bitfield_map ()
 // This class keeps track of the powers of small primes.  This needs to be very efficiently implemented.
 // Each power is stored in a special "excess" notation.  The value zero is 0x7F, allowing any power greater than zero to be detected with a simple bit test.
 
-#if !defined(VERY_COMPRESSED_SMALL_PRIMES) && !defined(COMPRESSED_SMALL_PRIMES)
-#define POWER2_ZERO	0x7FFF
-#define POWER3_ZERO	0x7FFF
-#endif
 
 class small_prime_powers {
 public:
@@ -734,9 +625,6 @@ public:
 	small_prime_powers () { }	// wouldn't this be safer: { a.Power2 = POWER2_ZERO; a.Power3 = POWER3_ZERO; memset (a.Powers, 0x7F, sizeof(a.Powers)); }
 
 	// operator new (for memory alignment)
-#ifdef USE_POWER256
-	void * operator new (size_t size) { return aligned_alloc (32, size); }
-#endif
 
 	// Set the power of one of the small primes
 	//void set2 (int16_t pow) { a.Power2 = pow; }
@@ -744,18 +632,11 @@ public:
 	//void setN (ID prime, int16_t pow) { a.Powers[prime-2] = (char) pow; }
 	//void set (ID prime, int16_t pow) { if (prime == 0) set2 (pow); else if (prime == 1) set3 (pow); else setN (prime, pow); }
 	// Get the power of one of the larger small primes
-#if defined(VERY_COMPRESSED_SMALL_PRIMES) || defined(COMPRESSED_SMALL_PRIMES)
 	int get (ID p) { return ((int) bfe64 (c.Power64[bitfields[p*3]], bitfields[p*3+1], bitfields[p*3+2]) - zeroval (p)); }
 	int get (int blk, ID p) { return ((int) bfe64 (c.Power64[blk], bitfields[p*3+1], bitfields[p*3+2]) - zeroval (p)); }  // Caller knows the word number
 	int get2 () { return (get (0)); }
 	int get3 () { return (get (1)); }
 	int getPower (ID p) { return (get (p)); }
-#else
-	int get (ID p) { return ((int) a.Powers[p-2] - 0x7F); }
-	int get2 () { return ((int) a.Power2 - POWER2_ZERO); }
-	int get3 () { return ((int) a.Power3 - POWER3_ZERO); }
-	int getPower (ID p) { return (p == 0 ? get2 () : p == 1 ? get3 () : get (p)); }
-#endif
 	int zeroval (ID p) { return ((1 << (bitfields[p*3+2] - 1)) - 1); }
 
 	// This is for constructing sigma chains.  Zero the small prime powers, set initial power for the sigma chain.
@@ -774,37 +655,6 @@ public:
 	// Add a small prime powers array to this one
 	void add (small_prime_powers *small) { add (this, small); }
 	void add (small_prime_powers *s1, small_prime_powers *s2) {
-#ifdef USE_POWER64
-		c.Power64[0] = s1->c.Power64[0] + s2->c.Power64[0];
-		c.Power64[1] = s1->c.Power64[1] + s2->c.Power64[1];
-		c.Power64[2] = s1->c.Power64[2] + s2->c.Power64[2];
-		c.Power64[3] = s1->c.Power64[3] + s2->c.Power64[3];
-#if NUM_SMALL_PRIME_WORDS >= 5
-		c.Power64[4] = s1->c.Power64[4] + s2->c.Power64[4];
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 6
-		c.Power64[5] = s1->c.Power64[5] + s2->c.Power64[5];
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 7
-		c.Power64[6] = s1->c.Power64[6] + s2->c.Power64[6];
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 8
-		c.Power64[7] = s1->c.Power64[7] + s2->c.Power64[7];
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 9
-		c.Power64[8] = s1->c.Power64[8] + s2->c.Power64[8];
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 10
-		c.Power64[9] = s1->c.Power64[9] + s2->c.Power64[9];
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 11
-		c.Power64[10] = s1->c.Power64[10] + s2->c.Power64[10];
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 12
-		c.Power64[11] = s1->c.Power64[11] + s2->c.Power64[11];
-#endif
-#endif
-#ifdef USE_POWER128
 		d.Power128[0] = _mm_add_epi32 (s1->d.Power128[0], s2->d.Power128[0]);
 		d.Power128[1] = _mm_add_epi32 (s1->d.Power128[1], s2->d.Power128[1]);
 #if NUM_SMALL_PRIME_WORDS >= 5
@@ -819,52 +669,11 @@ public:
 #if NUM_SMALL_PRIME_WORDS >= 11
 		d.Power128[5] = _mm_add_epi32 (s1->d.Power128[5], s2->d.Power128[5]);
 #endif
-#endif
-#ifdef USE_POWER256
-		e.Power256[0] = _mm256_add_epi32 (s1->e.Power256[0], s2->e.Power256[0]);
-#if NUM_SMALL_PRIME_WORDS >= 5
-		e.Power256[1] = _mm256_add_epi32 (s1->e.Power256[1], s2->e.Power256[1]);
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 9
-		e.Power256[2] = _mm256_add_epi32 (s1->e.Power256[2], s2->e.Power256[2]);
-#endif
-#endif
 	}
 
 	// Subtract a small prime powers array from this one
 	void sub (small_prime_powers *small) { sub (this, small); }
 	void sub (small_prime_powers *s1, small_prime_powers *s2) {
-#ifdef USE_POWER64
-		c.Power64[0] = s1->c.Power64[0] - s2->c.Power64[0];
-		c.Power64[1] = s1->c.Power64[1] - s2->c.Power64[1];
-		c.Power64[2] = s1->c.Power64[2] - s2->c.Power64[2];
-		c.Power64[3] = s1->c.Power64[3] - s2->c.Power64[3];
-#if NUM_SMALL_PRIME_WORDS >= 5
-		c.Power64[4] = s1->c.Power64[4] - s2->c.Power64[4];
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 6
-		c.Power64[5] = s1->c.Power64[5] - s2->c.Power64[5];
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 7
-		c.Power64[6] = s1->c.Power64[6] - s2->c.Power64[6];
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 8
-		c.Power64[7] = s1->c.Power64[7] - s2->c.Power64[7];
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 9
-		c.Power64[8] = s1->c.Power64[8] - s2->c.Power64[8];
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 10
-		c.Power64[9] = s1->c.Power64[9] - s2->c.Power64[9];
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 11
-		c.Power64[10] = s1->c.Power64[10] - s2->c.Power64[10];
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 12
-		c.Power64[11] = s1->c.Power64[11] - s2->c.Power64[11];
-#endif
-#endif
-#ifdef USE_POWER128
 		d.Power128[0] = _mm_sub_epi32 (s1->d.Power128[0], s2->d.Power128[0]);
 		d.Power128[1] = _mm_sub_epi32 (s1->d.Power128[1], s2->d.Power128[1]);
 #if NUM_SMALL_PRIME_WORDS >= 5
@@ -879,21 +688,10 @@ public:
 #if NUM_SMALL_PRIME_WORDS >= 11
 		d.Power128[5] = _mm_sub_epi32 (s1->d.Power128[5], s2->d.Power128[5]);
 #endif
-#endif
-#ifdef USE_POWER256
-		e.Power256[0] = _mm256_sub_epi32 (s1->e.Power256[0], s2->e.Power256[0]);
-#if NUM_SMALL_PRIME_WORDS >= 5
-		e.Power256[1] = _mm256_sub_epi32 (s1->e.Power256[1], s2->e.Power256[1]);
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 9
-		e.Power256[2] = _mm256_sub_epi32 (s1->e.Power256[2], s2->e.Power256[2]);
-#endif
-#endif
 	}
 
 	// Returns true if none of the powers are negative
 	int isMPFN ()
-#if defined(VERY_COMPRESSED_SMALL_PRIMES) || defined(COMPRESSED_SMALL_PRIMES)
 		{ return (c.Power64[1] == zerovals[1] && c.Power64[2] == zerovals[2] && c.Power64[3] == zerovals[3] &&
 #if NUM_SMALL_PRIME_WORDS >= 5
 			  c.Power64[4] == zerovals[4] &&
@@ -920,40 +718,11 @@ public:
 			  c.Power64[11] == zerovals[11] &&
 #endif
 			  get2() >= 0 && get3() >= 0 && get(2) >= 0 && get(3) >= 0 && get(4) >= 0 && get(5) >= 0 && get(6) >= 0); }
-#else
-		{ return (c.Power64[1] == zerovals[1] && c.Power64[2] == zerovals[2] && c.Power64[3] == zerovals[3] &&
-#if NUM_SMALL_PRIME_WORDS >= 5
-			  c.Power64[4] == zerovals[4] &&
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 6
-			  c.Power64[5] == zerovals[5] &&
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 7
-			  c.Power64[6] == zerovals[6] &&
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 8
-			  c.Power64[7] == zerovals[7] &&
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 9
-			  c.Power64[8] == zerovals[8] &&
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 10
-			  c.Power64[9] == zerovals[9] &&
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 11
-			  c.Power64[10] == zerovals[10] &&
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 12
-			  c.Power64[11] == zerovals[11] &&
-#endif
-			  get2() >= 0 && get3() >= 0 && get(2) >= 0 && get(3) >= 0 && get(4) >= 0 && get(5) >= 0); }
-#endif
 
 	// Return the index of the multiplier
 	int multiplier ();
 
 	// Routines to help working on semi-small primes
-#if defined(VERY_COMPRESSED_SMALL_PRIMES) || defined(COMPRESSED_SMALL_PRIMES)
 	int first_semi_block_needing_work () { return (next_semi_block_needing_work (NUM_SMALL_PRIME_WORDS)); }
 	int next_semi_block_needing_work (int blk) { while (--blk >= NUM_WAC_A_MOLE_WORDS) if (!is_semi_block_finished (blk)) return (blk); return (0); }
 	int is_semi_block_finished (int blk) { return (c.Power64[blk] == zerovals[blk]); }
@@ -970,24 +739,6 @@ public:
 		// Convert set bit into prime index
 		return (inverse_bitfield_map[blk][i]);
 	}
-#else
-	int first_semi_block_needing_work () { return (next_semi_block_needing_work (NUM_SMALL_PRIME_WORDS); }
-	int next_semi_block_needing_work (int blk) { while (--blk >= NUM_WAC_A_MOLE_WORDS) if (c.Power64[blk] != 0x7F7F7F7F7F7F7F7FULL) return (blk); return (0); }
-	int is_semi_block_finished (int blk) { return (c.Power64[blk] == 0x7F7F7F7F7F7F7F7FULL); }
-	int random_semi_in_block_needing_work (int blk)
-	{
-		int	r;
-		unsigned long i;
-		// Get a random shift count
-		r = (int) randoms255[randoms255_index++] & 63;
-		randoms255_index &= 2047;
-		// Apply random shift, find first set bit
-		_BitScanForward64 (&i, _rotr64 (c.Power64[blk] ^ 0x7F7F7F7F7F7F7F7FULL, r));
-		i = (i + r) & 63;
-		// Convert set bit into prime index
-		return (blk * 8 - 2 + (i / 8));
-	}
-#endif
 
 	void statsdump2 (std::ofstream &of, ID limit) {
 		ID	p;
@@ -1010,32 +761,13 @@ public:
 			uint8_t Powers[NUM_SMALL_PRIMES-2];
 		} a;
 		struct {
-			uint32_t Power32[NUM_SMALL_PRIME_WORDS*2];
-		} b;
-		struct {
 			uint64_t Power64[NUM_SMALL_PRIME_WORDS];
 		} c;
 		struct {
 			__m128i Power128[NUM_SMALL_PRIME_WORDS/2];
 		} d;
-		struct {
-			__m256i Power256[NUM_SMALL_PRIME_WORDS/4];
-		} e;
 	};
 
-	// Keep track of how close we are to an integer MPFN index.  This was not found to be very useful.
-#ifdef FLTCHK
-	void setMPFNindex (sigma_chain *sc) { mpfn_index = sc->get_mpfn_index (); }
-	void addtoMPFNindex (sigma_chain *sc) { addtoMPFNindex (this, sc); }
-	void addtoMPFNindex (small_prime_powers *src, sigma_chain *sc) { mpfn_index = src->mpfn_index * sc->get_mpfn_index (); }
-	void subfromMPFNindex (sigma_chain *sc) { mpfn_index *= sc->get_mpfn_index_inv (); }
-	double	mpfn_index;
-#else
-	void setMPFNindex (sigma_chain *sc) { }
-	void addtoMPFNindex (sigma_chain *sc) { }
-	void addtoMPFNindex (small_prime_powers *src, sigma_chain *sc) { }
-	void subfromMPFNindex (sigma_chain *sc) { }
-#endif
 };
 
 
@@ -1050,7 +782,6 @@ public:
 	void score_it (small_prime_powers *s) {
 		uint64_t  tmp;
 
-#if defined(VERY_COMPRESSED_SMALL_PRIMES)		// Compressed small prime using PEXT instruction (which lets us support other than 8-bit values!)
 #if SEARCH_DEPTH <= 5
 		tmp = isgeneralized0x7F (s->c.Power64[0], 0x0101010000000000ULL, 0x8080800000000000ULL);
 #else
@@ -1069,76 +800,6 @@ public:
 		// Convert from is0x7F to isnot0x7F
 		tmp = ~tmp;
 
-#elif defined(COMPRESSED_SMALL_PRIMES)		// Compressed small prime using PEXT instruction (which lets us support other than 8-bit values!)
-#if SEARCH_DEPTH <= 5
-		tmp = isgeneralized0x7F (s->c.Power64[0], 0x0101010000000000ULL, 0x8080800000000000ULL);
-#else
-		tmp = 0;
-#endif
-		tmp += isgeneralized0x7F (s->c.Power64[1], 0x0410408102040810ULL, 0x8208204081020400ULL) << 3;
-#if NUM_WAC_A_MOLE_WORDS >= 3
-		tmp += isgeneralized0x7F (s->c.Power64[2], 0x0410410404104104ULL, 0x8208208082082080ULL) << 12;
-#endif
-#if NUM_WAC_A_MOLE_WORDS >= 4
-		tmp += isgeneralized0x7F (s->c.Power64[3], 0x0842108404104104ULL, 0x8421084082082080ULL) << 22;
-#endif
-#if NUM_WAC_A_MOLE_WORDS >= 5
-		tmp += isgeneralized0x7F (s->c.Power64[4], 0x0842108408421084ULL, 0x8421084084210840ULL) << 33;
-#endif
-#if NUM_WAC_A_MOLE_WORDS >= 6
-		tmp += isgeneralized0x7F (s->c.Power64[5], 0x0842108408421084ULL, 0x8421084084210840ULL) << 45;
-#endif
-		// Convert from is0x7F to isnot0x7F
-		tmp = ~tmp;
-
-#else
-#ifdef SSE_SCORING		// SSE version
-		__m128i	sse_tmp;
-		// Use PCMPEQB to see which powers are not zero
-		sse_tmp = _mm_cmpeq_epi8 (s->d.Power128[0], M128_ZERO_POWERS);
-		// Use PMOVMSKB to convert the 16 comparisons into one integer
-		tmp = _mm_movemask_epi8 (sse_tmp);
-		// Repeat for for remaining wac-a-mole primes
-		sse_tmp = _mm_cmpeq_epi8 (s->d.Power128[1], M128_ZERO_POWERS);
-		tmp += (uint64_t) _mm_movemask_epi8 (sse_tmp) << 16;
-#if NUM_WAC_A_MOLE_WORDS >= 5
-		sse_tmp = _mm_cmpeq_epi8 (s->d.Power128[2], M128_ZERO_POWERS);
-		tmp += (uint64_t) _mm_movemask_epi8 (sse_tmp) << 32;
-#endif
-#if NUM_WAC_A_MOLE_WORDS >= 7
-		sse_tmp = _mm_cmpeq_epi8 (s->d.Power128[3], M128_ZERO_POWERS);
-		tmp += (uint64_t) _mm_movemask_epi8 (sse_tmp) << 48;
-#endif
-		tmp = ~tmp;
-
-#else				// POPCNT version
-
-		// Find which wac-a-mole small primes need work (power != 0x7F)
-		tmp = 0;
-#if SEARCH_DEPTH <= 4
-		tmp += isnot0x7F (s->c.Power64[0]) >> 7;
-#endif
-		tmp += isnot0x7F (s->c.Power64[1]) >> 6;
-		tmp += isnot0x7F (s->c.Power64[2]) >> 5;
-		tmp += isnot0x7F (s->c.Power64[3]) >> 4;
-#if NUM_WAC_A_MOLE_WORDS >= 5
-		tmp += isnot0x7F (s->c.Power64[4]) >> 3;
-#endif
-#if NUM_WAC_A_MOLE_WORDS >= 6
-		tmp += isnot0x7F (s->c.Power64[5]) >> 2;
-#endif
-#if NUM_WAC_A_MOLE_WORDS >= 7
-		tmp += isnot0x7F (s->c.Power64[6]) >> 1;
-#endif
-#if NUM_WAC_A_MOLE_WORDS >= 8
-		tmp += isnot0x7F (s->c.Power64[7]);
-#endif
-
-//if (tmp & 0x0004000000000000ULL) tmp &= ~0x0000020000000200ULL;		// if 73, clear 37,19
-//if (tmp & 0x0000020000000000ULL) tmp &= ~0x0000000000000200ULL;		// if 37, clear 19
-//if (tmp & 0x0000000002000000ULL) tmp &= ~0x0000000200000000ULL;		// if 61, clear 31
-#endif
-#endif
 
 		// Mask out the search primes and the hyperpower
 		tmp &= SCORE_MASK;
@@ -1153,7 +814,6 @@ public:
 		score = num_needing_work;
 
 		// Adjust the score for search powers that are out of whack for generating an MPFN.
-#ifdef STRICT_SCORING
 #if SEARCH_DEPTH == 3
 		score += abs(s->get(3)) * 6;				// Reward prime 7 close to zero
 #elif SEARCH_DEPTH == 4
@@ -1166,7 +826,6 @@ public:
 		score += abs(s->get(3)) * 2 + (abs(s->get(4)) + abs(s->get(5))) * 4 + (abs(s->get(6)) + abs(s->get(7))) * 8; // Reward primes 7,11,13,17,19 close to zero
 #elif SEARCH_DEPTH >= 8
 		score += abs(s->get(3)) * 2 + (abs(s->get(4)) + abs(s->get(5))) * 4 + (abs(s->get(6)) + abs(s->get(7)) + abs(s->get(8))) * 8; // Reward primes 7,11,13,17,19,23 close to zero
-#endif
 #endif
 
 		// If we've jacked up the power of one exponent (HYPERPOWER), then give
@@ -1189,22 +848,11 @@ public:
 	void mask_out_locked_primes (unsigned char *locked_list) {
 		uint64_t locked = * (uint64_t *) locked_list;
 
-		// COMPRESSED_SMALL_PRIMES using PEXT instruction (which lets us support other than 8-bit values!)
-#if defined(VERY_COMPRESSED_SMALL_PRIMES) || defined(COMPRESSED_SMALL_PRIMES)
+		// Small primes are packed into variable-width bitfields; PEXT extracts them
 		// Clear locked primes from the needs work mask
 		needs_work_mask &= ~(locked >> 4);
 
 		// SSE version
-#elif defined(SSE_SCORING)
-		// Clear locked primes from the needs work mask
-		needs_work_mask &= ~(locked << 2);
-
-#else				// POPCNT version
-		// Clear locked primes from the needs work mask
-		Locked primes not supported due to convoluted needs work mask
-		// Convert s to small-prime-index
-		//return (((s & 7) << 3) + (s >> 3) - 2);
-#endif
 		// Count bits in mask.  Use POPCNT  (not avail on all processors)
 		num_needing_work = (int) _mm_popcnt_u64 (needs_work_mask);
 	}
@@ -1223,8 +871,7 @@ public:
 		r = ((int) randoms255[randoms255_index++] * num_needing_work) >> 8;
 		randoms255_index &= 2047;
 
-		// COMPRESSED_SMALL_PRIMES using PEXT instruction (which lets us support other than 8-bit values!)
-#if defined(VERY_COMPRESSED_SMALL_PRIMES) || defined(COMPRESSED_SMALL_PRIMES)
+		// Small primes are packed into variable-width bitfields; PEXT extracts them
 		// Adapted from code by Juha Järvi found on Stanford's bit hacks web page
 		// Input r: bit's desired rank [0-63].
 		unsigned int s;      // Output: Resulting position of bit with rank r [1-64]
@@ -1257,67 +904,6 @@ public:
 		return (s + 4);
 
 		// SSE version
-#elif defined(SSE_SCORING)
-		// Adapted from code by Juha Järvi found on Stanford's bit hacks web page
-		// Input r: bit's desired rank [0-63].
-		unsigned int s;      // Output: Resulting position of bit with rank r [1-64]
-		unsigned int c;      // Intermediate temporaries for bit count.
-		int	pick;
-
-#if WAC_A_MOLE_LIMIT >= 38
-		c = _mm_popcnt_u64 (needs_work_mask & 0xFFFFFFFF);
-		// s = 0; if (r >= c) {s += 32; r -= c; }
-		pick = (r >= c); s = pick << 5; r -= pick * c;
-#else
-		s = 0;
-#endif
-		c = _mm_popcnt_u64 ((needs_work_mask >> s) & 0xFFFF);
-		// if (r >= c) {s += 16; r -= c; }
-		pick = (r >= c); s += pick << 4; r -= pick * c;
-
-		c = _mm_popcnt_u64 ((needs_work_mask >> s) & 0xFF);
-		// if (r >= c) {s += 8; r -= c; }
-		pick = (r >= c); s += pick << 3; r -= pick * c;
-
-		// Use lookup table to find r-th set bit in byte
-		s += bitset_lookup[(needs_work_mask >> s) & 0xFF][r];
-
-		// Clear the bit from the mask so that this prime isn't selected in succeeding calls
-		needs_work_mask = needs_work_mask & ~(1ULL << s);
-		num_needing_work--;
-
-		// Convert s to small-prime-index
-		return (s - 2);
-
-#else				// POPCNT version
-		// Adapted from code by Juha Järvi found on Stanford's bit hacks web page
-		// Input r: bit's desired rank [0-63].
-		unsigned int s;      // Output: Resulting position of bit with rank r [1-64]
-		unsigned int c;      // Intermediate temporaries for bit count.
-		int	pick;
-
-		c = _mm_popcnt_u64 (needs_work_mask & 0xFFFFFFFF);
-		// s = 0; if (r >= c) {s += 32; r -= c; }
-		pick = (r >= c); s = pick << 5; r -= pick * c;
-
-		c = _mm_popcnt_u64 ((needs_work_mask >> s) & 0xFFFF);
-		// if (r >= c) {s += 16; r -= c; }
-		pick = (r >= c); s += pick << 4; r -= pick * c;
-
-		c = _mm_popcnt_u64 ((needs_work_mask >> s) & 0xFF);
-		// if (r >= c) {s += 8; r -= c; }
-		pick = (r >= c); s += pick << 3; r -= pick * c;
-
-		// Use lookup table to find r-th set bit in byte
-		s += bitset_lookup[(needs_work_mask >> s) & 0xFF][r];
-
-		// Clear the bit from the mask so that this prime isn't selected in succeeding calls
-		needs_work_mask = needs_work_mask & ~(1ULL << s);
-		num_needing_work--;
-
-		// Convert s to small-prime-index
-		return (((s & 7) << 3) + (s >> 3) - 2);
-#endif
 	}
 
 // Data members
@@ -1450,9 +1036,6 @@ public:
 	// Constructor
 	sigma_chain (ID prime, int16_t pow);
 	// operator new (for memory alignment)
-#ifdef USE_POWER256
-	void * operator new (size_t size) { return aligned_alloc (32, size); }
-#endif
 	// Add a small prime to the sigma chain
 	void add_small (ID prime, int16_t pow);
 	// Add a medium-sized prime to the sigma chain
@@ -1476,12 +1059,6 @@ public:
 	// During sigma_chain init for medium primes, subtract one sigma chain from another
 	void sub_sc (sigma_chain *subsc) { get_small_powers()->sub (subsc->get_small_powers()); }
 	// Multiplier for computing mpfn_index
-#ifdef FLTCHK
-	double	get_index_mult () { return index_mult; }
-	double	get_index_mult_inv () { return index_mult_inv; }
-	double	index_mult;
-	double	index_mult_inv;
-#endif
 
 private:
 	// Small prime numbers produced by this sigma chain
@@ -1557,7 +1134,6 @@ public:
 	int strategy_3 ();		// "Lock-in" small prime sigma chains that would undo current medium prime sigma chains
 	int strategy_4 ();		// "Lock-in" small prime sigma chains and scoring
 
-//	int full_search (score_and_select *score, int depth);
 #if NUM_SEMI_SMALL_PRIMES > 0
 	int work_on_semis (unsigned char *trial_small_powers, small_prime_powers *trial_net_powers, unsigned char *locked_list = NULL); // Work on the semi-small primes
 #endif
@@ -1609,7 +1185,6 @@ public:
 
 	// Fill a map with all the small and medium prime powers used in creating this search result
 	void make_powers_map (std::map<ID,int> &Powers);
-//void make_powers_map2 (std::map<ID,int> &Powers);
 
 	// Traverse the search tree positioning us on the next item to either prune or work on
 	// Returns true for success, false for end of search tree
@@ -1746,17 +1321,6 @@ void add_to_big_list (short x)
 	BigListBufferSize--;
 }
 
-// Debug code that computes the current MPFN index.  It should be less than 12.
-void foof (small_prime_powers *s) {
-int j; double q = 1.0;
-for (j = 0; j < NUM_SMALL_PRIMES; j++){
-	int mp;
-	mp = (j == 0) ? s->get2() : (j == 1) ? s->get3() : s->get (j);
-if (mp > 0) while (mp) q *= (float) prime_database.get_prime_value (j), mp--;
-if (mp < 0) while (mp) q /= (float) prime_database.get_prime_value (j), mp++;
-}
-}
-
 std::ostream& operator<< (std::ostream &os, small_prime_powers &small)
 {
 	int first = 1;
@@ -1865,16 +1429,12 @@ void small_prime_powers::adjust (
 {
 	int64_t power64 = pow;
 	power64 <<= bitfields[prime*3+1];
-#ifdef USE_POWER64			// Adding 64-bit quantities
-	c.Power64[bitfields[prime*3]] += power64;
-#else					// Adding 32-bit quantities (no carry allowed into upper word)
 	if (bitfields[prime*3+1] >= 32)
 		c.Power64[bitfields[prime*3]] += power64;
 	else {
 		c.Power64[bitfields[prime*3]] =
 			(c.Power64[bitfields[prime*3]] & 0xFFFFFFFF00000000ULL) +
 			((c.Power64[bitfields[prime*3]] + power64) & 0xFFFFFFFFULL);
-#endif
 	}
 }
 
@@ -1915,7 +1475,6 @@ prime_database::prime_database ()
 	memset (Map, 0xFF, 8192 * sizeof (ID));
 	forced_add (2);
 	// Very compressed small primes are not stored in the small prime powers array in linear order (but IDs need to be linear)
-#ifdef VERY_COMPRESSED_SMALL_PRIMES
 	if (SEARCH_DEPTH > 8) { std::cout << "VERY_COMPRESSED_SMALL_PRIMES incompatible with SEARCH_DEPTH > 8 due to reordered primes\n"; exit (1); }
 	for (p = 3; p <= 23; p += 2) { if (! isprime (p)) continue; forced_add (p); }
 	for (p = 37; p <= 43; p += 2) { if (! isprime (p)) continue; forced_add (p); }
@@ -1944,9 +1503,6 @@ prime_database::prime_database ()
 	forced_add (941); forced_add (953); forced_add (991); forced_add (1093); forced_add (1129); forced_add (1171);
 	forced_add (1201); forced_add (1279); forced_add (1723); forced_add (1801); forced_add (1861);
 	forced_add (1873); forced_add (3121); forced_add (3541); forced_add (3833); forced_add (5419);
-#else
-	for (p = 3; p < 1000; p += 2) { if (! isprime (p)) continue; forced_add (p); }
-#endif
 }
 
 ID prime_database::lookup (
@@ -2099,13 +1655,6 @@ sigma_chain::sigma_chain (
 	NumMedium = 0;
 	MediumPrimeList = ListBuffer;
 	LargePrimeList = NULL;
-#ifdef FLTCHK
-	double p;
-	p = atof (prime_database.get_prime_string (prime));
-	index_mult = (pow (p, power+1) - 1.0) / (p - 1.0);
-	index_mult /= pow (p, power);
-	index_mult_inv = 1.0 / index_mult;
-#endif
 }
 void sigma_chain::add_small (
 	ID	prime,
@@ -2118,14 +1667,6 @@ void sigma_chain::add_medium (
 {
 	add_to_list (prime);
 	NumMedium++;
-#ifdef FLTCHK
-	if (prime) {
-		double p;
-		p = atof (prime_database.get_prime_string (prime));
-		index_mult *= (p + 1.0) / p;
-		index_mult_inv = 1.0 / index_mult;
-	}
-#endif
 }
 void sigma_chain::add_large (
 	ID	prime)
@@ -2135,14 +1676,6 @@ void sigma_chain::add_large (
 		LargePrimeList = BigListBuffer;
 	}
 	add_to_big_list (prime);
-#ifdef FLTCHK
-	if (prime) {
-		double p;
-		p = atof (big_prime_database.get_prime_string (prime));
-		index_mult *= (p + 1.0) / p;
-		index_mult_inv = 1.0 / index_mult;
-	}
-#endif
 }
 void sigma_chain::list_complete ()
 {
@@ -2210,49 +1743,6 @@ void search_state::make_powers_map(std::map<ID,int> &Powers)
 }
 
 
-#ifdef debugg
-// Build a map of all the primes and powers (not including big primes)
-void search_state::make_powers_map2(std::map<ID,int> &Powers)
-{
-	ID	p, *m;
-	sigma_chain *sc;
-	std::map<ID,char>::iterator it2;
-
-	for (p = 0; p <= SEARCH_DEPTH; p++) {
-		if (search_powers[p] == 0) continue;
-		Powers[p] = search_powers[p];
-		sc = sigma_chain_database.get_sigma_chain (p, search_powers[p]);
-std::cout << "Added " << prime_database.get_prime_string (p) << " ^ " << search_powers[p] << " med: ";
-for (m = sc->get_medium_list (); *m; m++) std::cout << prime_database.get_prime_string (*m) << ",";
-std::cout << '\n';
-		for (m = sc->get_medium_list (); *m; m++) Powers[*m]++;
-	}
-	for (p = SEARCH_DEPTH+1; p < NUM_SMALL_PRIMES; p++) {
-		if (small_powers[p] == 0) continue;
-		Powers[p] = small_powers[p];
-		sc = sigma_chain_database.get_sigma_chain (p, small_powers[p]);
-std::cout << "Added " << prime_database.get_prime_string (p) << " ^ " << small_powers[p] << " med: ";
-for (m = sc->get_medium_list (); *m; m++) std::cout << prime_database.get_prime_string (*m) << ",";
-std::cout << '\n';
-		for (m = sc->get_medium_list (); *m; m++) Powers[*m]++;
-	}
-	for (it2 = medium_powers_above_one.begin(); it2 != medium_powers_above_one.end(); it2++) {
-		sc = sigma_chain_database.get_sigma_chain (it2->first, it2->second);
-std::cout << "Added medium " << prime_database.get_prime_string (it2->first) << " ^ " << (int) it2->second << " med: ";
-for (m = sc->get_medium_list (); *m; m++) std::cout << prime_database.get_prime_string (*m) << ",";
-std::cout << '\n';
-		for (m = sc->get_medium_list (); *m; m++) Powers[*m]++;
-		sc = sigma_chain_database.get_sigma_chain (it2->first, 1);
-std::cout << "Subtracting " << (int) it2->second << " of med: ";
-for (m = sc->get_medium_list (); *m; m++) std::cout << prime_database.get_prime_string (*m) << ",";
-std::cout << '\n';
-		for (m = sc->get_medium_list (); *m; m++) {
-			if (Powers[*m] == it2->second) Powers.erase (*m);
-			else Powers[*m] -= it2->second;
-		}
-	}
-}
-#endif
 
 
 
@@ -2273,7 +1763,6 @@ void search_state::work_on_queue (
 
 // Add up all the medium powers in the added sigma chains
 
-start_timer (4);
 	for (p = 0; p <= SEARCH_DEPTH; p++) {
 		if (search_powers[p] == 0) continue;
 		sc = sigma_chain_database.get_sigma_chain (p, search_powers[p]);
@@ -2365,7 +1854,6 @@ start_timer (4);
 		}
 		if (done) break;
 	}
-	end_timer (4);
 
 // Generate the returned bit array of all the small primes that contributed to the medium_powers_above_one
 
@@ -2604,76 +2092,6 @@ int search_state::work_on_semis (
 #endif
 
 // We are close to a small primes solution.  Do a full search in hopes of finding a solution.  Return TRUE is a solution is found.
-#if 0
-int search_state::full_search (
-	score_and_select *score,
-	int	depth)
-{
-	int	i, adjusted_score2;
-
-// To avoid loops, we only search so deep
-
-	if (depth > FULL_SEARCH_DEPTH) return (FALSE);
-	depth++;
-
-// Loop through all the powers in the work_needed array
-
-	while (score->get_num_needing_work ()) {
-		int	power, old_power, more_power;
-		sigma_chain *sc;
-		score_and_select score2;
-
-// Create a small_prime_powers array for easy rollback and adjust the power
-
-		i = score->get_next_work_needed ();
-
-		more_power = s->get (i);
-
-		snapshot (&sp, FALSE);
-		sp.copy (s);
-
-		old_power = Powers[i];
-		if (old_power) {
-			sc = sigma_chain_database.get_sigma_chain (i, old_power);
-			SUB_FAST (&sp, sc->get_small_powers ());
-		}
-		power = old_power + more_power;
-		if (power < 0) power = 0;
-		else {
-			sc = sigma_chain_database.semi_carefully_get_sigma_chain (i, power);
-			if (sc == NULL) goto exit;
-			ADD_FAST (&sp, sc->get_small_powers ());
-		}
-		if (! is_conflict_free ()) work_on_queue ();
-
-// Score the new result
-
-		work_on_semis (&trial_net_powers);
-		score2.score_it (&net_powers[SEARCH_DEPTH]);
-		adjusted_score2 = score2.get_score ();
-		if (sp.get(i) == -more_power) adjusted_score2 += 7;
-
-// If a solution is found, return!  If score is low enough recurse in hopes of finding a solution.
-
-		if (adjusted_score2 <= FULL_SEARCH_SCORE) {
-			Powers[i] = (int8_t) power;
-			if (score2.get_num_needing_work () == 0 || full_search (&sp, &score2, depth)) {
-				no_unwind (s, &sp);
-				return (TRUE);
-			}
-			Powers[i] = (int8_t) old_power;
-		}
-
-// Rollback this power and try the next one.
-
-exit:		unwind (&sp, FALSE);
-	}
-
-// No solution found
-
-	return (FALSE);
-}
-#endif
 
 // Raise the hyperpower small prime to the proper exponent.
 int search_state::find_hyperpower ()
@@ -2697,7 +2115,6 @@ void search_state::add2 (sigma_chain *sc)
 	memset (small_powers, 0, sizeof (small_powers));
 	medium_powers_above_one.clear ();
 	net_powers[0] = *sc->get_small_powers ();
-	//net_powers[0]->setMPFNindex (sc);
 	search_powers[0] = sc->get_power ();
 	search_depth = 0;
 }
@@ -2708,7 +2125,6 @@ bool search_state::add_next_search_power (sigma_chain *sc)
 {
 	ID	p = sc->get_prime ();
 	net_powers[p].add (&net_powers[search_depth], sc->get_small_powers ());
-	net_powers[p].addtoMPFNindex (&net_powers[search_depth], sc);
 	search_powers[p] = sc->get_power ();
 	search_depth = p;
 	if (!test_heuristics ()) return (FALSE);
@@ -2877,7 +2293,6 @@ bool search_state::traverse ()
 		// Add the sigma chain
 		sc = sigma_chain_database.get_sigma_chain (search_depth, power);
 		net_powers[search_depth].add (&net_powers[search_depth-1], sc->get_small_powers ());
-		net_powers[search_depth].addtoMPFNindex (&net_powers[search_depth-1], sc);
 		search_powers[search_depth] = power;
 
 		// Check for an early prune
@@ -2927,7 +2342,6 @@ static	int	delooped = 0;
 	startpow2 = net_powers[SEARCH_DEPTH].get2();
 
 	// Clear small powers from last finish_search attempt
-start_timer(0);
 
 // If requested, find a large prime that we will increase the power of.
 // This is done in the hopes of finding a MPFN that will not be found using traditional algorithms.
@@ -2938,7 +2352,6 @@ start_timer(0);
 
 // Do some configurable number of linear "passes" where each small prime is adjusted once
 
-start_timer(1);
 	for (pass = 0; pass < LINEAR_PASSES; pass++) {
 		if (randoms_index >= 2048) randoms_index = 0;
 		for (i = 0; i < NUM_LINEAR_SMALL_PRIMES; i++) {
@@ -2970,14 +2383,9 @@ start_timer(1);
 		semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH]);
 #endif
 	}
-end_timer(1);
 
 // Prune if the MPFN index is not close to an integer (tried this when looking for an MPFN-11)
 
-#ifdef FLTCHK
-	if (mpfn_index < 10.7 || (mpfn_index > 11.1 && mpfn_index < 11.7) || mpfn_index > 12.1) return;
-//	std::cout << "Index after 1 pass: " << mpfn_index << '\n';
-#endif
 	pow2 += startpow2;
 
 // Call routine that will implement one of our search strategies
@@ -3001,49 +2409,22 @@ end_timer(1);
 	good++;
 	TOTAL_GOOD++;
 
-#ifdef DEPTH_TESTING
-	if (net_powers[SEARCH_DEPTH].get(11) == 0) {good10++;
-	if (net_powers[SEARCH_DEPTH].get(10) == 0) {good9++;
-	if (net_powers[SEARCH_DEPTH].get(9) == 0) {good8++;
-	if (net_powers[SEARCH_DEPTH].get(8) == 0) {good7++;
-	if (net_powers[SEARCH_DEPTH].get(7) == 0) good6++;}}}}
-#endif
 
 	loop_free++;
 	if (loopy) delooped++;
 
 // See if the powers above result in a mpfn
 
-start_timer(9);
 	if (net_powers[SEARCH_DEPTH].isMPFN ()) {
 		//validate();
 		winner ();
 	}
-end_timer(9);
 
 // Gather stats on how many substitutions work here
 
-#ifdef COUNT_SUBST
-static	int	subcnt = 0;
-	for (i = 9; i < NUM_SMALL_PRIMES; i++) {
-		struct subst *sub;
-		int	j, direction;
-
-		for (direction = 0; direction < 2; direction++) {
-		    for (sub = count_hash[CHASH (i, Powers[i])]; sub; sub = sub->count_next[bit]) {
-			for (j = 0; ; j++) {
-				if ((unsigned char) j == sub->num_powers) { subcnt++; break; }
-				ID p = sub->x[j].prime;
-				if (Powers[p] != sub->x[j].powers[direction]) break;
-			}
-		    }
-		}
-	}
-#endif
 
 // See if there is a substitution available that will make an MPFN
 
-start_timer(9);
 	if (SUBST_MIN <= SUBST_MAX) {
 		int	p2, p3, p5, p7, p11, p13;
 
@@ -3086,7 +2467,6 @@ start_timer(9);
 			break;
 		}
 	}
-end_timer(9);
 
 	if (refind_multiplier && old_winners_value == Winners) {
 		std::cout << "\n\nNON-WINNER:\n" << *this << '\n' << std::flush;
@@ -3172,26 +2552,14 @@ end_timer(9);
 		line3.getline (buf, sizeof (buf)); std::cout << "diff: " << buf << '\n';
 	}
 exit:
-end_timer(0);
 
 // Print out the stats
 
 	if (++statscount == STATS && STATS != 0) {
 		std::cout << "Good: " << loop_free << " / " << good;
-#ifdef COUNT_SUBST
-		cout << " + " << subcnt;
-		subcnt = 0;
-#endif
 		if (SEARCH_LOOPS && badin > 0) std::cout << ", delooped: " << delooped << " / " << badin;
 		std::cout << ", big conflicts: " << WOQ_DID_WORK << " / " << WOQ_CALLS;
 		std::cout << ", avgpow2 = " << ((unsigned long) (-pow2 / STATS * 100.0)) / 100.0 << '\n' << std::flush;
-#ifdef DEPTH_TESTING
-		cout << "Good10: " << good10 << " / " << depth10 << '\n' << flush; good10 = 0; depth10 = 0;
-		cout << "Good9: " << good9 << " / " << depth9 << '\n' << flush; good9 = 0; depth9 = 0;
-		cout << "Good8: " << good8 << " / " << depth8 << '\n' << flush; good8 = 0; depth8 = 0;
-		cout << "Good7: " << good7 << " / " << depth7 << '\n' << flush; good7 = 0; depth7 = 0;
-		cout << "Good6: " << good6 << " / " << depth6 << '\n' << flush; good6 = 0; depth6 = 0;
-#endif
 		statscount = 0;
 		good = 0;
 		loop_free = 0;
@@ -3200,22 +2568,6 @@ end_timer(0);
 		badin = 0;
 		WOQ_CALLS = 0;
 		WOQ_DID_WORK = 0;
-#ifdef TIMERS
-		end_timer (6);
-		printf ("Total time: "); print_timer (6);
-		printf ("Finish search: "); print_timer (0);
-		printf ("Linear search: "); print_timer (1);
-		printf ("Scoring: "); print_timer (3);
-		printf ("Get next: "); print_timer (12);
-		printf ("Replacing old with new power: "); print_timer (2);
-		printf ("add/subfast (part of replacing): "); print_timer (15);
-		printf ("Work on queue (part of replacing): "); print_timer (4);
-		printf ("Nop: "); print_timer (5);
-		printf ("Full search: "); print_timer (7);
-		printf ("Copy: "); print_timer (8);
-		printf ("ismpfn/Subst: "); print_timer (9);
-		start_timer (6);
-#endif
 	 }
 }
 
@@ -3232,9 +2584,7 @@ int search_state::strategy_1 ()
 
 // Score the current state
 
-start_timer(3);
 	score1.score_it (&net_powers[SEARCH_DEPTH]);
-end_timer(3);
 
 // Do a number of passes, picking a random exponent to correct
 
@@ -3272,22 +2622,12 @@ end_timer(3);
 
 		if (count == 0) return (FALSE);
 
-// Here we implement a full search when the score is low.  The theory is if we are close to a solution, lets examine more combinations.
-
-start_timer(7);
-//		if (score1.get_score () <= FULL_SEARCH_SCORE) {
-//			if (full_search (s, &score1, 1)) goto win;
-//		}
-end_timer(7);
-
 // Find a power that needs work
 
-start_timer(12);
 		p = score1.get_next_work_needed ();
 		old_power = small_powers[p];
 		more_power = net_powers[SEARCH_DEPTH].get (p);
 		net_stat (2, p, more_power);
-end_timer(12);
 //assert (more_power != 0);
 
 // Introduce a random perturbation.  This might knock us out of a loop and perhaps set us on course to find a real solution.
@@ -3309,12 +2649,9 @@ end_timer(12);
 
 // Create a trial small_powers and net_powers for us to evaluate
 
-start_timer(2);
 		if (old_power) {
 			sc = sigma_chain_database.get_sigma_chain (p, old_power);
-start_timer(15);
 			net_powers[SEARCH_DEPTH].sub (sc->get_small_powers ());
-end_timer(15);
 		}
 //std::cout << prime_database.get_prime_string (i) << " from " << power << " to " << power+more_power << '\n';
 //if (i == 11 && new_power == 8) new_power+=2;
@@ -3328,29 +2665,16 @@ end_timer(15);
 			// prefer use of power+1.  Since we've never done this before, we hope it will find some new MPFNs.
 // we might need to beef this up.  For example, 37^8 gens zero 37s and 37^10 gens two 37s.  We could pre-build tables such
 // that if one needed 37^8, you'd look it up and find both the 37^8 and 37^10 sigma chain for use.
-#ifdef TRY_LARGER_POWER_FIRST
-			sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, new_power+1);
-			if (sc != NULL) {
-				BUG -- goto use_it does not set score2
-				if (HYPERPOWER && sc->get_small_powers()->get(HYPERPOWER) != 0) goto use_it;
-				if (sc->get_small_powers()->getUnbiased(i) != -(new_power+1)) goto use_it;
-			}
-#endif
 			sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, new_power);
 			if (sc == NULL) return (FALSE);
-start_timer(15);
 			net_powers[SEARCH_DEPTH].add (sc->get_small_powers ());
-end_timer(15);
 		}
-end_timer(2);
 
-start_timer(3);
 		// Score the changed power.  Negatively adjust the score if the next fix would undo the power change we just made.
 #if NUM_SEMI_SMALL_PRIMES > 0
 		semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH]);
 #endif
 		score1.score_it (&net_powers[SEARCH_DEPTH]);
-end_timer(3);
 
 //std::cout << "Using " << prime_database.get_prime_string (i) << " ^ " << new_power << '\n';
 		small_powers[p] = (unsigned char) new_power;
@@ -3375,9 +2699,7 @@ int search_state::strategy_2 ()
 
 // Score the current state
 
-start_timer(3);
 	score1.score_it (&net_powers[SEARCH_DEPTH]);
-end_timer(3);
 
 // Do a number of passes, picking a random exponent to correct
 
@@ -3415,14 +2737,6 @@ end_timer(3);
 
 		if (count == 0) return (FALSE);
 
-// Here we implement a full search when the score is low.  The theory is if we are close to a solution, lets examine more combinations.
-
-//start_timer(7);
-//		if (score1.get_score () <= FULL_SEARCH_SCORE) {
-//			if (full_search (s, &score1, 1)) goto win;
-//		}
-//end_timer(7);
-
 // Here we implement the first better of FIRST_BEST_TRIALS.
 
 		adjusted_score1 = score1.get_score () + semis_changed;
@@ -3432,12 +2746,10 @@ end_timer(3);
 
 // Find a power that needs work
 
-start_timer(12);
 			p = score1.get_next_work_needed ();
 			old_power = small_powers[p];
 			more_power = net_powers[SEARCH_DEPTH].get (p);
 			net_stat (2, p, more_power);
-end_timer(12);
 //assert (more_power != 0);
 
 // Introduce a random perturbation.  This might knock us out of a loop and perhaps set us on course to find a real solution.
@@ -3460,19 +2772,14 @@ end_timer(12);
 
 // Create a trial small_powers and net_powers for us to evaluate
 
-start_timer(2);
-start_timer(8);
 #if NUM_SEMI_SMALL_PRIMES > 0
 			memcpy (trial_small_powers+WAC_A_MOLE_LIMIT, small_powers+WAC_A_MOLE_LIMIT, NUM_SEMI_SMALL_PRIMES*sizeof (unsigned char));
 #endif
-end_timer(8);
 			small_prime_powers *src_net_powers = &net_powers[SEARCH_DEPTH];
 			if (old_power) {
 				sc = sigma_chain_database.get_sigma_chain (p, old_power);
-start_timer(15);
 				trial_net_powers.sub (src_net_powers, sc->get_small_powers ());
 				src_net_powers = &trial_net_powers;
-end_timer(15);
 			}
 //std::cout << prime_database.get_prime_string (i) << " from " << power << " to " << power+more_power << '\n';
 //if (i == 11 && new_power == 8) new_power+=2;
@@ -3486,23 +2793,11 @@ end_timer(15);
 			// prefer use of power+1.  Since we've never done this before, we hope it will find some new MPFNs.
 // we might need to beef this up.  For example, 37^8 gens zero 37s and 37^10 gens two 37s.  We could pre-build tables such
 // that if one needed 37^8, you'd look it up and find both the 37^8 and 37^10 sigma chain for use.
-#ifdef TRY_LARGER_POWER_FIRST
-				sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, new_power+1);
-				if (sc != NULL) {
-					BUG -- goto use_it does not set score2
-					if (HYPERPOWER && sc->get_small_powers()->get(HYPERPOWER) != 0) goto use_it;
-					if (sc->get_small_powers()->getUnbiased(i) != -(new_power+1)) goto use_it;
-				}
-#endif
 				sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, new_power);
 				if (sc == NULL) return (FALSE);
-start_timer(15);
 				trial_net_powers.add (src_net_powers, sc->get_small_powers ());
-end_timer(15);
 			}
-end_timer(2);
 
-start_timer(3);
 			// Score the changed power.  Negatively adjust the score if the next fix would undo the power change we just made.
 #if NUM_SEMI_SMALL_PRIMES > 0
 			semis_changed = work_on_semis (trial_small_powers, &trial_net_powers);
@@ -3514,7 +2809,6 @@ start_timer(3);
 			} else {
 				if (trial_net_powers.get (p) == -more_power) adjusted_score2 += 177;
 			}
-end_timer(3);
 
 			use_it = FALSE;
 			// Force using a perturbation
@@ -3525,10 +2819,6 @@ end_timer(3);
 			// If there are no other primes to try -- use this change
 			else if (score1.get_num_needing_work () == 0)
 				use_it = TRUE;
-			// If we're doing a full search, use this change
-//			else if (score1.get_score () <= FULL_SEARCH_SCORE) {
-//				if (adjusted_score2 > FULL_SEARCH_SCORE) use_it = TRUE;
-//			}
 			// Use this change if it is better than the original
 			else if (pass < FIRST_BEST_TRIALS) {
 				if (adjusted_score2 < adjusted_score1) use_it = TRUE;
@@ -3539,14 +2829,11 @@ end_timer(3);
 			}
 			if (use_it) {
 //GW - we should do another trial power going in the opposite direction (to save memcpys)
-start_timer(8);
 #if NUM_SEMI_SMALL_PRIMES > 0
 				memcpy (small_powers+WAC_A_MOLE_LIMIT, trial_small_powers+WAC_A_MOLE_LIMIT, NUM_SEMI_SMALL_PRIMES*sizeof (unsigned char));
 #endif
 				net_powers[SEARCH_DEPTH] = trial_net_powers;
 				score1 = score2;
-end_timer(8);
-end_timer(10);
 //std::cout << "Using " << prime_database.get_prime_string (i) << " ^ " << new_power << '\n';
 				small_powers[p] = (unsigned char) new_power;
 				break;
@@ -3570,9 +2857,7 @@ int search_state::strategy_3 ()
 
 // Score the current state
 
-start_timer(3);
 	score1.score_it (&net_powers[SEARCH_DEPTH]);
-end_timer(3);
 
 // Do a number of passes, picking a random exponent to correct
 
@@ -3640,17 +2925,8 @@ end_timer(3);
 
 		if (count == 0) return (FALSE);
 
-// Here we implement a full search when the score is low.  The theory is if we are close to a solution, lets examine more combinations.
-
-start_timer(7);
-//		if (score1.get_score () <= FULL_SEARCH_SCORE) {
-//			if (full_search (s, &score1, 1)) goto win;
-//		}
-end_timer(7);
-
 // Find a power that needs work
 
-start_timer(12);
 		score1.mask_out_locked_primes (locked_list);
 		if (score1.get_num_needing_work () == 0) {
 			conflict_count = 1;
@@ -3660,7 +2936,6 @@ start_timer(12);
 		old_power = small_powers[p];
 		more_power = net_powers[SEARCH_DEPTH].get (p);
 		net_stat (2, p, more_power);
-end_timer(12);
 //assert (more_power != 0);
 
 // Introduce a random perturbation.  This might knock us out of a loop and perhaps set us on course to find a real solution.
@@ -3682,12 +2957,9 @@ end_timer(12);
 
 // Create a trial small_powers and net_powers for us to evaluate
 
-start_timer(2);
 		if (old_power) {
 			sc = sigma_chain_database.get_sigma_chain (p, old_power);
-start_timer(15);
 			net_powers[SEARCH_DEPTH].sub (sc->get_small_powers ());
-end_timer(15);
 		}
 //std::cout << prime_database.get_prime_string (i) << " from " << power << " to " << power+more_power << '\n';
 //if (i == 11 && new_power == 8) new_power+=2;
@@ -3701,29 +2973,16 @@ end_timer(15);
 			// prefer use of power+1.  Since we've never done this before, we hope it will find some new MPFNs.
 // we might need to beef this up.  For example, 37^8 gens zero 37s and 37^10 gens two 37s.  We could pre-build tables such
 // that if one needed 37^8, you'd look it up and find both the 37^8 and 37^10 sigma chain for use.
-#ifdef TRY_LARGER_POWER_FIRST
-			sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, new_power+1);
-			if (sc != NULL) {
-				BUG -- goto use_it does not set score2
-				if (HYPERPOWER && sc->get_small_powers()->get(HYPERPOWER) != 0) goto use_it;
-				if (sc->get_small_powers()->getUnbiased(i) != -(new_power+1)) goto use_it;
-			}
-#endif
 			sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, new_power);
 			if (sc == NULL) return (FALSE);
-start_timer(15);
 			net_powers[SEARCH_DEPTH].add (sc->get_small_powers ());
-end_timer(15);
 		}
-end_timer(2);
 
-start_timer(3);
 		// Score the changed power.  Negatively adjust the score if the next fix would undo the power change we just made.
 #if NUM_SEMI_SMALL_PRIMES > 0
 		semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH], locked_list);
 #endif
 		score1.score_it (&net_powers[SEARCH_DEPTH]);
-end_timer(3);
 
 //std::cout << "Using " << prime_database.get_prime_string (i) << " ^ " << new_power << '\n';
 		small_powers[p] = (unsigned char) new_power;
@@ -3750,9 +3009,7 @@ int search_state::strategy_4 ()
 
 // Score the current state
 
-start_timer(3);
 	score1.score_it (&net_powers[SEARCH_DEPTH]);
-end_timer(3);
 
 // Do a number of passes, picking a random exponent to correct
 
@@ -3822,14 +3079,6 @@ end_timer(3);
 
 		if (count == 0) return (FALSE);
 
-// Here we implement a full search when the score is low.  The theory is if we are close to a solution, lets examine more combinations.
-
-//start_timer(7);
-//		if (score1.get_score () <= FULL_SEARCH_SCORE) {
-//			if (full_search (s, &score1, 1)) goto win;
-//		}
-//end_timer(7);
-
 // Here we implement the first better of FIRST_BEST_TRIALS.
 
 		adjusted_score1 = score1.get_score () + semis_changed;
@@ -3839,7 +3088,6 @@ end_timer(3);
 
 // Find a power that needs work
 
-start_timer(12);
 			score1.mask_out_locked_primes (locked_list);
 			if (score1.get_num_needing_work () == 0) {
 				conflict_count = 1;
@@ -3849,7 +3097,6 @@ start_timer(12);
 			old_power = small_powers[p];
 			more_power = net_powers[SEARCH_DEPTH].get (p);
 			net_stat (2, p, more_power);
-end_timer(12);
 //assert (more_power != 0);
 
 // Introduce a random perturbation.  This might knock us out of a loop and perhaps set us on course to find a real solution.
@@ -3872,19 +3119,14 @@ end_timer(12);
 
 // Create a trial small_powers and net_powers for us to evaluate
 
-start_timer(2);
-start_timer(8);
 #if NUM_SEMI_SMALL_PRIMES > 0
 			memcpy (trial_small_powers+WAC_A_MOLE_LIMIT, small_powers+WAC_A_MOLE_LIMIT, NUM_SEMI_SMALL_PRIMES*sizeof (unsigned char));
 #endif
-end_timer(8);
 			small_prime_powers *src_net_powers = &net_powers[SEARCH_DEPTH];
 			if (old_power) {
 				sc = sigma_chain_database.get_sigma_chain (p, old_power);
-start_timer(15);
 				trial_net_powers.sub (src_net_powers, sc->get_small_powers ());
 				src_net_powers = &trial_net_powers;
-end_timer(15);
 			}
 //std::cout << prime_database.get_prime_string (i) << " from " << power << " to " << power+more_power << '\n';
 //if (i == 11 && new_power == 8) new_power+=2;
@@ -3898,23 +3140,11 @@ end_timer(15);
 			// prefer use of power+1.  Since we've never done this before, we hope it will find some new MPFNs.
 // we might need to beef this up.  For example, 37^8 gens zero 37s and 37^10 gens two 37s.  We could pre-build tables such
 // that if one needed 37^8, you'd look it up and find both the 37^8 and 37^10 sigma chain for use.
-#ifdef TRY_LARGER_POWER_FIRST
-				sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, new_power+1);
-				if (sc != NULL) {
-					BUG -- goto use_it does not set score2
-					if (HYPERPOWER && sc->get_small_powers()->get(HYPERPOWER) != 0) goto use_it;
-					if (sc->get_small_powers()->getUnbiased(i) != -(new_power+1)) goto use_it;
-				}
-#endif
 				sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, new_power);
 				if (sc == NULL) return (FALSE);
-start_timer(15);
 				trial_net_powers.add (src_net_powers, sc->get_small_powers ());
-end_timer(15);
 			}
-end_timer(2);
 
-start_timer(3);
 			// Score the changed power.  Negatively adjust the score if the next fix would undo the power change we just made.
 #if NUM_SEMI_SMALL_PRIMES > 0
 			semis_changed = work_on_semis (trial_small_powers, &trial_net_powers, locked_list);
@@ -3926,7 +3156,6 @@ start_timer(3);
 			} else {
 				if (trial_net_powers.get (p) == -more_power) adjusted_score2 += 177;
 			}
-end_timer(3);
 
 			use_it = FALSE;
 			// Force using a perturbation
@@ -3937,10 +3166,6 @@ end_timer(3);
 			// If there are no other primes to try -- use this change
 			else if (score1.get_num_needing_work () == 0)
 				use_it = TRUE;
-			// If we're doing a full search, use this change
-//			else if (score1.get_score () <= FULL_SEARCH_SCORE) {
-//				if (adjusted_score2 > FULL_SEARCH_SCORE) use_it = TRUE;
-//			}
 			// Use this change if it is better than the original
 			else if (pass < FIRST_BEST_TRIALS) {
 				if (adjusted_score2 < adjusted_score1) use_it = TRUE;
@@ -3951,14 +3176,11 @@ end_timer(3);
 			}
 			if (use_it) {
 //GW - we should do another trial power going in the opposite direction (to save memcpys)
-start_timer(8);
 #if NUM_SEMI_SMALL_PRIMES > 0
 				memcpy (small_powers+WAC_A_MOLE_LIMIT, trial_small_powers+WAC_A_MOLE_LIMIT, NUM_SEMI_SMALL_PRIMES*sizeof (unsigned char));
 #endif
 				net_powers[SEARCH_DEPTH] = trial_net_powers;
 				score1 = score2;
-end_timer(8);
-end_timer(10);
 //std::cout << "Using " << prime_database.get_prime_string (i) << " ^ " << new_power << '\n';
 				small_powers[p] = (unsigned char) new_power;
 				break;
@@ -3999,14 +3221,6 @@ int __cdecl main (int argc, char *argv[])
 	if (argc > argnum) pow2end = atoi (argv[argnum++]);
 	if (argc > argnum) START_POW3 = atoi (argv[argnum++]);	// a crude way to continue an interrupted search
 	if (pow2 > pow2end) pow2end = pow2;
-
-// Set the priority
-
-#ifndef TIMERS
-#ifndef __linux__
-//	SetPriorityClass (GetCurrentProcess (), IDLE_PRIORITY_CLASS);
-#endif
-#endif
 
 // Get the options
 
@@ -4049,8 +3263,6 @@ int __cdecl main (int argc, char *argv[])
 	HYPERPOWER_INC = IniGetInt (INI_FILE, "HyperpowerIncrement", 3);
 	HYPERPOWER_VAL = IniGetInt (INI_FILE, "HyperpowerValue", 0);
 	HYPERPOWER_TRIGGER_VAL = IniGetInt (INI_FILE, "HyperpowerTrigger", 0);
-	FULL_SEARCH_SCORE = IniGetInt (INI_FILE, "FullSearchScore", 0);
-	FULL_SEARCH_DEPTH = IniGetInt (INI_FILE, "FullSearchDepth", 0);
 	RANDOM_SEED = IniGetInt (INI_FILE, "RandomSeed", 0);
 	STATS = IniGetInt (INI_FILE, "Stats", 10000);
 	if (refinding) {
@@ -4071,7 +3283,6 @@ int __cdecl main (int argc, char *argv[])
 
 // Init other globals
 
-	memset (&M128_ZERO_POWERS, 0x7F, 16);
 	init_bitset_lookup ();
 	init_inverse_bitfield_map ();
 	init_stdevs ();
@@ -4126,33 +3337,12 @@ int __cdecl main (int argc, char *argv[])
 
 // Pre-compute mask used in score_it with popcnt
 
-#if defined(VERY_COMPRESSED_SMALL_PRIMES)	// VERY_COMPRESSED_SMALL_PRIMES using PEXT instruction
 	if (NUM_WAC_A_MOLE_WORDS == 2) SCORE_MASK = 0x0000000000001FFFULL;	// up to 13 primes
 	if (NUM_WAC_A_MOLE_WORDS == 3) SCORE_MASK = 0x0000000001FFFFFFULL;	// 25
 	if (NUM_WAC_A_MOLE_WORDS == 4) SCORE_MASK = 0x0000007FFFFFFFFFULL;	// 39
 	if (NUM_WAC_A_MOLE_WORDS == 5) SCORE_MASK = 0x001FFFFFFFFFFFFFULL;	// 53
 	for (i = 4; i < SEARCH_DEPTH+1; i++) SCORE_MASK ^= 1ULL << (i-4);	// Mask out remaining search_depth primes
 	if (HYPERPOWER) SCORE_MASK ^= 1ULL << (HYPERPOWER-4);
-#elif defined(COMPRESSED_SMALL_PRIMES)	// COMPRESSED_SMALL_PRIMES using PEXT instruction
-	if (NUM_WAC_A_MOLE_WORDS == 2) SCORE_MASK = 0x0000000000000FFFULL;	// up to 12 primes
-	if (NUM_WAC_A_MOLE_WORDS == 3) SCORE_MASK = 0x00000000003FFFFFULL;	// 22
-	if (NUM_WAC_A_MOLE_WORDS == 4) SCORE_MASK = 0x00000001FFFFFFFFULL;	// 33
-	if (NUM_WAC_A_MOLE_WORDS == 5) SCORE_MASK = 0x00001FFFFFFFFFFFULL;	// 45
-	if (NUM_WAC_A_MOLE_WORDS == 6) SCORE_MASK = 0x01FFFFFFFFFFFFFFULL;	// 57
-	for (i = 4; i < SEARCH_DEPTH+1; i++) SCORE_MASK ^= 1ULL << (i-4);	// Mask out remaining search_depth primes
-	if (HYPERPOWER) SCORE_MASK ^= 1ULL << (HYPERPOWER-4);
-#elif defined(SSE_SCORING)	// SSE version
-	if (NUM_WAC_A_MOLE_WORDS == 4) SCORE_MASK = 0x00000000FFFFFFC0ULL;	// Mask high primes and 2, 3, 5, 7
-	if (NUM_WAC_A_MOLE_WORDS == 5) SCORE_MASK = 0x000000FFFFFFFFC0ULL;
-	if (NUM_WAC_A_MOLE_WORDS == 6) SCORE_MASK = 0x0000FFFFFFFFFFC0ULL;
-	if (NUM_WAC_A_MOLE_WORDS == 7) SCORE_MASK = 0x00FFFFFFFFFFFFC0ULL;
-	for (i = 4; i < SEARCH_DEPTH+1; i++) SCORE_MASK ^= 1ULL << (i+2); 	// Mask out remaining search_depth primes
-	if (HYPERPOWER) SCORE_MASK ^= 1ULL << (HYPERPOWER+2);
-#else				// POPCNT version
-	SCORE_MASK = ~0x01010101ULL;						// Mask out primes 2 and 3
-	for (i = 2; i < SEARCH_DEPTH+1; i++) SCORE_MASK ^= 1ULL << ((((i+2)&7)<<3) + ((i+2)>>3)); // Mask out remaining search_depth primes
-	if (HYPERPOWER) SCORE_MASK ^= 1ULL << ((((HYPERPOWER+2)&7)<<3) + ((HYPERPOWER+2)>>3));
-#endif
 
 // Do the operation requested in the command line.
 
@@ -4415,33 +3605,6 @@ void readSubstitutionDatabase ()
 
 // Validate the diffs line
 
-#ifdef VALIDATE_SUBSTITUTIONS
-{
-	small_prime_powers sp;
-	sigma_chain *sc;
-	int k;
-	sp.setInitial (0, 0); // Create a small_prime_powers initialized to biased zeroes
-	for (k = 0; k < i; k++) {
-		if (prime_database.get_sigma_chain_count (primes[k]) == 0) continue;
-		if (pow1[k]) {
-			sc = sigma_chain_database.get_sigma_chain (primes[k], pow1[k]);
-			if (primes[k] < NUM_SMALL_PRIMES || pow1[k] > 1) sp.add (sc->get_small_powers ());
-//			if (primes[k] >= NUM_SMALL_PRIMES && pow1[k] > 1 && pow2[k] == 1) sp.add (sc1->get_small_powers ());
-		}
-		if (pow2[k]) {
-			sc = sigma_chain_database.get_sigma_chain (primes[k], pow2[k]);
-			if (primes[k] < NUM_SMALL_PRIMES || pow2[k] > 1) sp.sub (sc->get_small_powers ());
-//			if (primes[k] >= NUM_SMALL_PRIMES && pow2[k] > 1 && pow1[k] == 1) sp.sub (sc1->get_small_powers ());
-		}
-	}
-	for (k = 0; k < j; k++) {
-		int d = (k == 0 ? sp.get2() : k == 1 ? sp.get3() : sp.get(k));
-		if (diffs[k] != -d) {
-			diffs[k] = -d;
-		}
-	}
-}
-#endif
 
 // Pad the differences vector to SEARCH_DEPTH
 
@@ -4473,14 +3636,6 @@ void readSubstitutionDatabase ()
 		subst_hash[i] = sub;
 		num_substs++;
 
-#ifdef COUNT_SUBST
-		i = CHASH (primes[0], pow1[0]);
-		sub->count_next = count_hash[i];
-		count_hash = sub;
-//		i = CHASH (primes[0], pow2[0]);
-//		sub->count_next[1] = count_hash[i];
-//		count_hash[i] = MAKE_SPTR (sub, 1);
-#endif
 	}
 	std::cout << ", " << num_substs << " substitutions.\n";
 }
@@ -4873,7 +4028,6 @@ void searchForMpfn (int two_power)
 
 // Use the starting power of two.
 
-	start_timer (6);
 	sc = sigma_chain_database.carefully_get_sigma_chain (0, two_power);
 	if (sc == NULL) return;
 	ss.add2 (sc);

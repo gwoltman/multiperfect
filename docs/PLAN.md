@@ -95,7 +95,7 @@ Baseline (MSVC 14.44 /O2 /arch:AVX2, this machine):
 * `STDEVS` for prime 13, segment 95.8→127.5: endpoint `0.2301245` — almost surely a typo for `0.02301245`. Combined with the pow2 clamp, **prime-13 pruning is ~10× too loose for every large-2^k search**. (Changes search behavior — will not "fix" silently.)
 * `score_it` STRICT_SCORING: `#elif SEARCH_DEPTH >= 7` comes before `>= 8`, so prime 23 is never weighted at depth 8.
 * `strategy_2`: `semis_changed` read uninitialized on first iteration.
-* `TRY_LARGER_POWER_FIRST`, `COUNT_SUBST`, `full_search` are dead/broken; `readSubstitutionDatabase` padding has a "this does not work" comment.
+* ~~`TRY_LARGER_POWER_FIRST`, `COUNT_SUBST`, `full_search` are dead/broken~~ (removed in phase 1); `readSubstitutionDatabase` padding has a "this does not work" comment.
 * `isNewMPFN` compares by ID<20, which no longer means "first 20 primes" under the reordered layout.
 
 ## Plan
@@ -112,6 +112,11 @@ Baseline (MSVC 14.44 /O2 /arch:AVX2, this machine):
 * `search_high` golden: full 2^373·3^107 tree under tight pruning, covering wac-a-mole at large 2^k.
 
 **Phase 1 — cleanup** (bit-exact)
+* ✅ Dead configurations removed (849 lines): USE_POWER64/256, COMPRESSED_SMALL_PRIMES and the 8-bit
+  layout, SSE_SCORING, TRY_LARGER_POWER_FIRST, FLTCHK, COUNT_SUBST, DEPTH_TESTING, VALIDATE_SUBSTITUTIONS,
+  full_search, TIMERS (timers.c was never in the repo — use a real profiler). NET_POWER_STATS kept.
+* Search depth: practical range is ≤ 6 (≤ 8 at most); the time is in wac-a-mole, so the
+  traverse/pruning code only needs to be clear, not fast.
 * Runtime config: command line + ini for SEARCH_DEPTH, strategy, prune table, settle counts, data paths. SEARCH_DEPTH becomes a runtime value ≤ a compiled max; the small-prime bit layout is generated from a table instead of hand-coded constants.
 * Kill globals → `Config`, `ChainDb`, `SearchState`, `Rng` objects (prerequisite for threads). Merge strategies 1-4 into one loop with flags. Delete dead `#ifdef` paths (POWER64/256, COMPRESSED, SSE_SCORING, FLTCHK, …). Replace strstream, fixed-size buffers, `exit()` on overflow.
 * Port massage/massage1 into one `chainbuild` tool; make NUM_SMALL_PRIMES a build-the-db parameter.
