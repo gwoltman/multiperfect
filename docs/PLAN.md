@@ -96,6 +96,23 @@ Baseline (MSVC 14.44 /O2 /arch:AVX2, this machine):
 * Runtime config: command line + ini for SEARCH_DEPTH, strategy, prune table, settle counts, data paths. SEARCH_DEPTH becomes a runtime value ≤ a compiled max; the small-prime bit layout is generated from a table instead of hand-coded constants.
 * Kill globals → `Config`, `ChainDb`, `SearchState`, `Rng` objects (prerequisite for threads). Merge strategies 1-4 into one loop with flags. Delete dead `#ifdef` paths (POWER64/256, COMPRESSED, SSE_SCORING, FLTCHK, …). Replace strstream, fixed-size buffers, `exit()` on overflow.
 * Port massage/massage1 into one `chainbuild` tool; make NUM_SMALL_PRIMES a build-the-db parameter.
+* **Medium vs Big must be decided automatically, after power limits are applied.** A prime q is Big
+  (never collision-checked by mpfn) only if every chain containing it belongs to a single base prime p:
+  an MPFN uses one power of p, so those chains exclude each other. If two different bases produce q it
+  must be Medium. This becomes essential once chainbuild gets options to cap the maximum power of the
+  chains it emits (per prime or per size range, generalizing massage's LIMIT_10_TO_20 etc., which only
+  cover primes < 99): dropping a chain can turn a Medium prime into a Big one, and that prime's own chains
+  can then go too, which can cascade.
+  * massage1 already implements this rule (`is_medium`: Medium if produced by ≥2 *medium* base primes,
+    if one chain lists it twice, or if it has ≥10 sources). The rule is only correct if it runs **after**
+    the caps. The hand edits in `chains168.db` came from capping by hand afterwards: dropping the 19
+    top-power chains, then demoting the freed primes manually.
+  * Evidence: dropping those 19 chains from `chains.tmp` *before* massage1 reproduces all the hand
+    demotions automatically. The rest of the difference is raw data added after the database was built,
+    plus 386083, which is correctly Medium because the newer 78031^2 chain also contains it.
+  * Design: apply caps when selecting chains, then compute the classification over exactly the emitted set,
+    iterating until it's stable (drop chains of primes that became Big, recheck). Never hand-edit the output.
+    `tools/check_chains.py` already fails on any Big prime that appears under two bases.
 
 **Phase 2 — performance**
 * Multithreading: each search-tree leaf is independent → split the tree across 32 threads sharing the read-only chain DB. Expected ~20×+ on this box; dwarfs any micro-optimization.
