@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.20)
+project(multiperfect LANGUAGES C CXX)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+option(MPFN_NATIVE "Tune for the build machine (-march=native) on GCC/Clang" OFF)
+
+# The search code requires BMI1/BMI2 (PEXT, BEXTR), POPCNT and SSE4.1.
+if(MSVC)
+  set(MPFN_FLAGS /O2 /EHsc /arch:AVX2 /utf-8)
+  set(MPFN_DEFS _CRT_SECURE_NO_WARNINGS)
+else()
+  if(MPFN_NATIVE)
+    set(MPFN_FLAGS -O2 -march=native)
+  else()
+    set(MPFN_FLAGS -O2 -mavx2 -mbmi -mbmi2 -mpopcnt)
+  endif()
+  set(MPFN_DEFS)
+endif()
+
+# inifiles.c is #included by mpfn.cpp rather than compiled separately.
+add_executable(mpfn src/mpfn/mpfn.cpp)
+target_include_directories(mpfn PRIVATE src/mpfn)
+target_compile_options(mpfn PRIVATE ${MPFN_FLAGS})
+target_compile_definitions(mpfn PRIVATE ${MPFN_DEFS})
+
+# Sigma chain database builder: chains -> massage -> chains.tmp -> massage1 -> chainsNNN.db
+add_executable(massage src/chainbuild/massage.cpp)
+add_executable(massage1 src/chainbuild/massage1.cpp)
+foreach(t massage massage1)
+  target_compile_options(${t} PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/O2 /EHsc,-O2>)
+  target_compile_definitions(${t} PRIVATE ${MPFN_DEFS})
+endforeach()
+
+enable_testing()
+find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+foreach(case verify refind refind_wide search chainbuild)
+  add_test(NAME golden_${case}
+    COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/golden.py
+            --bin-dir $<TARGET_FILE_DIR:mpfn> --case ${case})
+endforeach()
+
+# Arithmetic consistency of the raw and processed sigma chain data
+add_test(NAME data_chains
+  COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/check_chains.py
+          ${CMAKE_SOURCE_DIR}/data/chains ${CMAKE_SOURCE_DIR}/data/chains168.db)

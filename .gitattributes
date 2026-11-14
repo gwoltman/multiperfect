@@ -1,0 +1,5 @@
+* text=auto eol=lf
+
+# Data files are consumed byte-for-byte by the programs and tests; never convert them.
+data/** -text
+*.gz binary

@@ -1,0 +1,180 @@
+current code search=7 exp=399  (AVX2 no faster?!)
+
+Good: 22 / 22, avgpow2 = 192.17
+Total time: 50.148 sec.
+Finish search: 50.124 sec.
+Linear search: 0.105 sec.
+Scoring: 2.072 sec.
+Get next: 1.930 sec.
+Replacing old with new power: 26.064 sec.
+add/subfast (part of replacing): 3.835 sec.
+Work on queue (part of replacing): 3.185 sec.
+Resolve (part of replacing): 8.271 sec.
+Nop: 0.000 sec.
+Full search: 0.594 sec.
+Copy: 1.900 sec.
+Unwind: 3.433 sec.
+ismpfn/Subst: 0.000 sec.
+
+
+
+Primes 2 and 3 require 10/9 bits -- we use 16
+2 more primes require 7+ bits
+8 more require 6 bits
+13 more require 5
+57 more require 4
+1532 require 3 if pow2=399 (1783 more if all pow2s)
+9 require 2 if pow2=399 (8 more if all pow2s)			(its almost as if we added sigma pow4 to chains db even if may not be needed)
+488 require 2- bits if pow2=399  (814 if all pow2s)
+
+2*16 + 4*8  = 64
+6*6 + 5*5 = 64
+8*5 + 6*4 = 64
+16*4 = 64 (3 times)
+3*4 + 17*3 = 64 
+21*3 = 64  (72 times)
+3*3 + 27*2 = 64
+32*2 = 64 (15 times)
+
+
+= 95 8-byte words  = 760 bytes		(~22 more 8-byte words if all pow2s = 30 AVX2 adds)
+	= 24 AVX2 adds (well pipelined, more of a sigma chains in the L2/L3 cache issue, fortunately data is read-only)
+	= suggests multi-threading would be a good idea with sharing of the sigma chain database
+	= pick random and scoring remains an interesting issue
+my gut says combo primes still a good idea, though uses more memory
+
+9890 total sigma chains = 7.5MB (might fit ok in L2 cache.  Search_depth chains are rarely used, the chain higher powers rarely)
+
+The current chains62 DB pre-adds the medium powers to the sigma chain (with complicated code for collision detection and backing out).
+We would not do that?  Instead, attach a list of medium-to-big primes that we'd immediately correct??
+
+Mini-optimization:  Sigma(prime,1) will not affect all 24 AVX2 words.  Maybe too little gain to worry about.
+
+
+
+Summary:  Not workable yet.   12x the number of sigma chain words would more than eat up any savings from conflict and work queue and copying savings
+
+Perhaps just look at making current code faster with no signed exponents, better save/unwind, faster conflict detection / resolve, 
+work on larger small primes first, denser small prime packing
+	-- try including the larger small-prime sigma chains within all sigma chains assuming a power=1 will be used.  Conflict detection then subtracts
+		out the power=1 chain before adding in the proper power.
+
+
+semis:
+* pass trial_powers to work_on_semis
+* 3 mini passes working from last work backwords.  random within each word
+* should score_it score all words or just the wac-a-moles, maybe with a raw count of semi-small words that are not zero (or popcnt the semi-smalls - 0x7F&F&F...)
+  score_it is a little expensive
+
+
+
+combos:
+
+277,139:
+^0 = 00
+^1 = 01
+^2 = 02
+^9 = 09
+^10 = not legal
+^11 = 11
+^19 = 19
+^20 = 20
+^29 = 29
+
+so how does a sigma chain that adds a 277 work????
+
+00 -> 11
+11 -> 20	
+20 -> 31	that's awkward
+
+0	^0 = 00
+1	^1 = 01
+2	^2 = 02
+9	^9 = 09
+	^10 = not legal
+10	^11 = 11
+18	^19 = 19
+19	^20 = 20
+20	^21 = 21
+28	^29 = 29
+	^30 = not legal
+29	^31
+37	^39
+38	^40
+
+00 -> 10 (11)
+10 -> 19 (20)
+20 -> 29 (31)	that's awkward - not a uniform increment
+29 -> 38 (40)
+
+suggest eliminating x9 if no top power generated bottom power:
+
+0	00
+1	01
+2	02
+8	08
+	09 eliminated by choice
+	10 = not legal
+9	11
+16	18
+17	19
+18	20
+19	21
+26	28
+	29 eliminated by choice
+	30 = not legal
+27	31
+35	39
+36	40
+
+0 -> 9 (11)
+9 -> 18 (20)	Always adding 9.  Good!
+18 -> 27 (31)	
+27 -> 36 (40)	add empty slots to detect low power overflow? (or raise warning on transition from low-power 8-or-9 to low-power 0-or-1
+
+313 / 157 / 79  can form a triple combo!
+
+These are correlated combos.... We can also support un-correlated combos.
+	Denser??  Too much sigma chain bloat??  Better because it adjusts multiple primes with each sigma chain?
+
+Advantages:  denser bit encoding, better wac-a-mole characteristics
+
+
+Plan:  Code denser bits first?
+
+	Put combo logistics in massage1.cpp?
+
+	0,0,12,	0,12,12, 0,24,8, 0,32,8, 0,40,8, 0,48,8, 0,56,8,					// Primes 2,3,5, 7,11,13,17
+	1,0,7, 1,7,7, 1,32,7, 1,39,7, 1,14,6, 1,20,6, 1,26,6, 1,46,6, 1,52,6, 1,58,6,			//19,23,37,41,43, 29,31,47,53,59
+	2,0,6, 2,6,6, 2,32,6, 2,38,6, 2,12,5, 2,17,5, 2,22,5, 2,27,5, 2,44,5, 2,49,5, 2,54,5, 2,59,5,	//61,67,79,83,89,97, 71,73,101,103,107,109
+	3,0,5, 3,5,5, 3,10,5, 3,15,5, 3,32,5, 3,37,5, 3,42,5, 3,47,5, 3,20,4, 3,24,4,			//113,127,131,137,163,167,179, 139,149,151,157,191,193,199
+	4,0,5, 3,28,4, 4,5,5, 3,52,4, 3,56,4, 4,10,5, 3,60,4, 4,15,5, 4,32,5, 4,37,5, 4,20,4, 4,24,4,	//173,181,197,211,229,233,239, 223,227,263,277,241,251,257
+		4,28,4, 4,52,4, 4,56,4, 4,60,4, 4,42,5, 5,20,4, 5,24,4, 4,47,5,
+	5,0,5, 5,28,4, 5,32,4, 5,5,5, 5,36,4, 5,40,4, 5,44,4, 5,48,4, 5,10,5, 5,52,4, 5,56,4, 5,60,4,	//281,307,337,379,269,271,283, 293,311,313,317,331,347,349,353
+	6,0,4, 6,4,4, 6,8,4, 5,15,5, 6,12,4, 6,16,4, 6,20,4, 6,24,4, 6,28,4,				//359,367,373,383,389,397,401,409, 419,421,431,433,439,443,449,457
+		6,32,4, 6,36,4, 6,40,4, 6,44,4, 6,48,4, 6,52,4, 6,56,4, 6,60,4,
+	7,0,4, 7,4,4, 7,8,4, 7,12,4, 7,16,4, 7,20,4, 7,24,4, 7,28,4, 7,32,4, 7,36,4, 7,40,4, 7,44,4, 7,48,4, 7,52,4, 7,56,4, 7,60,4,
+	8,0,4, 8,4,4, 8,8,4, 8,12,4, 8,16,4, 8,20,4, 8,24,4, 8,28,4, 8,32,4, 8,36,4, 8,40,4, 8,44,4, 8,48,4, 8,52,4, 8,56,4, 8,60,4,
+	9,0,4, 9,4,4, 9,8,4, 9,12,4, 9,16,4, 9,20,4, 9,24,4, 9,28,4, 9,32,4, 9,36,4, 9,40,4, 9,44,4, 9,48,4, 9,52,4, 9,56,4, 9,60,4,
+	10,0,4, 10,4,4, 10,8,4, 10,12,4, 10,16,4, 10,20,4, 10,24,4, 10,28,4, 10,32,4, 10,36,4, 10,40,4, 10,44,4, 10,48,4, 10,52,4, 10,56,4, 10,60,4,
+	11,0,4, 11,4,4, 11,8,4, 11,12,4, 11,16,4, 11,20,4, 11,24,4, 11,28,4, 11,32,4, 11,36,4, 11,40,4, 11,44,4, 11,48,4, 11,52,4, 11,56,4, 11,60,4 };
+
+
+// Primes 173,181,197,211,229,233,239, 223,227,263,277,241,251,257	   -- 5th 64-bit word (57 total)	5 5 5 5 4 4 4 = 32, 5 5 5 5 4 4 4 = 32
+create a bitmap of primes in balance.
+
+x	= net_powers ^ zeroval
+y = x | (x >> 2)						3 3 3 3 2 2 2
+z = y | (y >> 1)						2 2 2 2 1 1 1
+a = z | (z >> 1)						1 1 1 1 x x x 
+extract 8 bits from a, 6 from z (2 pext, one shift, one OR)
+total 11 ops per 64-bit word
+
+Fairly expensive!  We'll need to see some pretty good return on investment for all this work.
+
+
+#define isgeneralized0x7F(x,addin,mask)	_pext_u64 (((x) + addin) ^ (x), (mask))
+#define is0x7F(x)			isgeneralized0x7F (x, 0x0101010101010101ULL, 0x8080808080808080ULL)
+
+vs. 3 inst per 64-bit word!
+

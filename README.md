@@ -1,0 +1,87 @@
+# multiperfect
+
+Search for multiperfect numbers (MPFNs): integers n with σ(n) = k·n for some integer k ≥ 3.
+
+`mpfn` starts from a power of two and builds candidate factorizations out of
+*sigma chains*, the precomputed factorizations of σ(p^e). It then tries to
+balance every prime's exponent:
+
+* **Search primes** (3, 5, … up to the search depth) are enumerated exhaustively,
+  pruned by how far each exponent strays from the statistics of known MPFNs.
+* **Wac-a-mole primes** are repeatedly re-balanced by randomized local search.
+* **Semi-small primes** are fixed greedily during each trial.
+* **Medium primes** are assumed to appear once; conflicts are resolved periodically.
+* **Big primes** never collide and are only carried along for output.
+
+A state in which every non-search prime balances is checked for being an MPFN,
+directly or through a known *substitution* (`subst.db`).
+
+See [docs/PLAN.md](docs/PLAN.md) for a detailed description, known issues and the
+modernization roadmap.
+
+## Building
+
+Requires CMake ≥ 3.20, a C++ compiler, and an x86-64 CPU with AVX2/BMI2
+(Haswell or Zen 2 and later). Python 3 is needed for the tests.
+
+```bash
+cmake -S . -B build
+cmake --build build --config Release
+```
+
+With Visual Studio, run these from a *Developer Command Prompt*. GCC/Clang
+builds are configured but not yet tested.
+
+## Running
+
+`mpfn` reads `chains168.db`, `subst.db`, `mpfn.srt` and `mpfn.ini` from the
+current directory, so run it from a directory holding copies of the files in
+`data/` and `configs/`.
+
+```bash
+mpfn 61 70        # search starting powers of two 2^61 .. 2^70
+mpfn -e 300 320   # search 2^k whose sigma chain needs 300..320 more twos
+mpfn -v           # verify every MPFN in mpfn.srt
+mpfn -r           # try to re-find every known MPFN (measures search quality)
+```
+
+Search depth, number of small primes and the bit layout are still compile-time
+constants in `src/mpfn/mpfn.cpp`; making them runtime options is phase 1 of the plan.
+
+## Data
+
+| File | Contents |
+|---|---|
+| `data/chains` | Raw sigma chain factorizations (much of it from Ron Sorli). |
+| `data/chains168.db` | Processed sigma chains for 168 small primes, read by `mpfn`. Built by `massage` + `massage1`, then hand-edited. |
+| `data/subst.db` | Substitutions that convert near-misses into MPFNs. |
+| `data/mpfn.srt` | Known MPFNs (2021), read by `mpfn`. |
+| `data/mpfn.db` | Known MPFNs, newest list (2022, 5880 entries). |
+
+`tools/check_chains.py` verifies the arithmetic of both chain files (run by
+`ctest`); `tools/make_raw_chain.py p e` computes a new raw chain entry.
+
+The list of known multiperfect numbers builds on Achim Flammenkamp's
+database (<https://wwwhomes.uni-bielefeld.de/achim/mpn.html>).
+
+## Tests
+
+```bash
+ctest --test-dir build -C Release
+```
+
+`tests/golden.py` runs verify, refind (two pruning settings), a complete small
+search and the chain builder, and compares their output with
+`tests/golden/*.gz`. The goldens were captured from the 2022 sources (plus a
+fix for an uninitialized read that made runs nondeterministic). They depend on
+the MSVC C runtime's `rand()`. Refactors must reproduce them exactly. After an
+intentional behavior change, regenerate them with `python tests/golden.py --update`.
+
+## History
+
+The program was developed from 1997 onward. `docs/history/` holds the
+original design notes and timing experiments.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

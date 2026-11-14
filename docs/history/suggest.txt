@@ -1,0 +1,52 @@
+
+
+Hi Georg,
+
+
+This night at 5:45 the automounter of our cluster collapsed /frozen.
+So many jobs very still running on the single hosts, but the data they computed
+and tried to write to remote-files got lost.
+
+
+Therefore three proposals to make your program robuster:
+
+
+1) Give not only the starting 2- and 3-power-exponent, but also the 5- and
+maybe the 7-power-exponent (for large 2-power values senseful) as a possible
+argument to mpfn.
+
+
+2) Write restart fixpoints into the output each containing the full information to restart the job, thus the current 2-power, 3-power and 5-power (and 7-power)
+exponent together. Currently it is rather difficult to backtrace the output
+for the last exponents automatically.
+
+
+3) It would be a good idea to divide the output up into at least two or three
+   files:
+   a) only for the restart values, where we can overwrite the current entry 
+      in fixed format say, 222 333 555 777 ....
+          [if we use fopen(..,"r+") , flush , rewind(..) and the fwrite() puts
+          only some bytes, there should be every time only one valid entry in
+          this restart file (except the very first time, of cource)]
+   b) the statistical data and everything you like (e.g. information of the
+      first a) and third c) file, too).
+   c) the found mpns (the information we are really interested in).
+
+
+I did this logical division already in other long running projects. Especially
+the property a) make it rather simple to restart/continue automatically a lost
+job. The division into file b) and c) has the advantage that everything can be
+hold on a local file b) and the rarly found mpns can be writen to a remote-file
+c) which each time a new mpn is found get be opened and closed.
+
+
+What do you think?
+
+
+Regards,
+achim
+-- 
+Achim Flammenkamp         FSP Mathematisierung          Universität Bielefeld
+UniversitätsstraBe 25       33501 Bielefeld          Federal Republic of Germany
+POB 100131        http://www.uni-bielefeld.de/~achim/   achim@uni-bielefeld.de
+(+49)(0)521-106-3852          UTC+2=MEDST            < Game of Life and Go Fan > 

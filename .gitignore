@@ -1,0 +1,14 @@
+# Build output
+build/
+out/
+*.exe
+*.obj
+*.o
+*.pdb
+*.ilk
+.vs/
+
+# Files the programs write into their working directory
+chains.tmp
+mpfn.ini
+!configs/mpfn.ini

@@ -1,0 +1,112 @@
+# MPFN cleanup — findings and plan
+
+The pre-cleanup working directory was backed up as `starting_point/` (read-only, 1.1 GB, outside this repo).
+
+## Which source was current (imported into this repo)
+
+| File | Lines | Notes |
+|---|---|---|
+| `mpfn/mpfn.cpp` | 4881 | **Current.** Jan 2022. 168 small primes, VERY_COMPRESSED layout, strategies 1-4, semis, VS2019 project next to it. |
+| `mpfn.cpp` (top level) | 3900 | Older/variant: SEARCH_DEPTH 13, 62 small primes, USE_POWER64 — the charting build. |
+| `macosx/Mpfn.cpp` | 4789 | 2011 era. |
+| `massage.cpp`, `massage1.cpp` (top level) | | Current chain builder (2021, 168 + 30 "additional" small primes). `mpfn/` copies are 2011. |
+
+Data: `chains` (raw Sorli factorizations) → `massage` → `chains.tmp` → `massage1` → `chains168.db` (12,298 chains).
+`mpfn.db` (top level, Sep 2022, 5880 lines) is the newest MPFN list; the program reads `mpfn.srt` (5370, Apr 2021).
+
+`data/chains` is the larger raw file plus the three chains only the older file had (163^12, 260191^1,
+260191^2; the last two are used by `chains168.db`), so it is a superset of both.
+
+**Chain data integrity** — `tools/check_chains.py` (ctest `data_chains`) checks raw lines multiply out
+and every processed chain satisfies small·∏q = σ(p^e)·∏(q+1) over its Med/Big primes. Fixed in phase 0:
+* Raw `chains` had 23 problems: 7 lines with trailing spaces (massage failed to match their `for` lines
+  and tried to trial-factor 20+ digit numbers itself — the "Num too big" abort), 4 typos (`2^2 61 …`,
+  `79,126517`, `3^2 × 37`, `181 .2273`), five σ(p^6) values with lost digits (1277, 1291, 1297, 1409,
+  1439), `3.337…` for `43.337…` in 1693^6, a wrong `for` line in 547^8, and a wrong σ(709^7).
+  Corrections were computed with `tools/make_raw_chain.py` (Pollard rho + Miller-Rabin).
+* `chains168.db` had **14 inconsistent chains** (2^372 223^12 227^10 263^9 349^9 547^8 1171^7 1277^6 1291^6
+  1297^6 1409^6 1439^6 1693^6 139921^2). Only those 14 blocks were replaced with rebuilt ones, so the hand
+  edits are kept. Effects: 5 chains only had a wrong big-prime value (printing only); 1171^7 was missing
+  Med primes; 8 had wrong small-prime powers — notably **2^372, so any search starting at 2^372 used a
+  wrong chain**. Verify mode reads the same database, so it could never have caught this.
+* All mpfn goldens are byte-identical before and after — none of the 14 chains is used by the known
+  MPFNs or by the 2^61..2^70 search.
+
+`chains168.db` is still the data of record: `massage` + `massage1` now complete on the fixed raw file
+(12,374 consistent chains), but the shipped file was hand-edited after generation. Compared with a fresh
+rebuild, the *only* differences are:
+* 19 top-exponent chains removed (101^15 137^14 163^12 211^14 251^10 271^11 331^11 523^9 593^7 599^7
+  617^8 631^8 641^7 673^8 709^7 743^7 859^7 877^7 3079^6) plus the ^1/^2 (^1–^4) chains of 26 medium primes.
+* 14 primes moved Med → Big (7649 19927 27743 29077 30367 31249 36013 38047 40751 49669 70207 170603 386083,
+  and formerly 39667).
+
+**The Big-prime rule** behind those edits: mpfn never checks Big primes for collisions, and an MPFN uses
+only one power of each prime, so a prime is safe as Big exactly when every chain containing it has the
+same base (19927 is only in 3^53/3^107/3^161/3^215). Each demotion was enabled by removing one chain
+(101^15 freed 7649, 859^7 freed 19927, …). `check_chains.py` now enforces the rule; the shipped file
+satisfied it exactly. A Med prime with no chains of its own is fine (385 exist): at power 1 its σ(q) is
+already folded into the parent chain, and a collision makes `work_on_queue` report "Sigma chain not found"
+and mark the state conflicted, so the candidate is rejected rather than mis-reported.
+
+39667 was restored to Med (in 3^250) with its ^1/^2 chains, because the corrected 263^9 chain contains it
+too, so it can now collide. Capturing the removals and demotions as explicit builder rules (demote when
+single-base; list of chains to drop) belongs in phase 1.
+
+Baseline (MSVC 14.44 /O2 /arch:AVX2, this machine):
+* `-v` verifies 5366/5370 (4 FAIL — entries `chains168.db` cannot express) in 0.7 s.
+* Search 2^399, depth 8, your mpfn.ini: ~270 finish_search/s on one core, ~1% "Good".
+
+## How it actually works (corrections to fuzzy memory in bold)
+
+1. **Prime classes** (by ID, which is *not* numeric order — VERY_COMPRESSED reorders 29/31 after 37–43 etc.):
+   * *search primes* IDs 1..SEARCH_DEPTH (3,5,7,11,13,17,19,23 at depth 8) — full tree walk in `traverse()`.
+   * *wac-a-mole primes* up to WAC_A_MOLE_LIMIT=43 — randomly picked & fixed, scored.
+   * *semi-small primes* 43..168 — fixed greedily inside every trial (`work_on_semis`).
+   * *medium primes* — appear as `Med:` in chains (massage1 calls a prime medium if ≥2 chains produce it). Assumed power 0/1; **conflicts (power ≥2) are resolved in `work_on_queue` only every CONFLICT_CHECK_COUNT iterations**, via a full std::map rebuild.
+   * *big primes* — `Big:` list, never collide, only carried for printing.
+2. **Pruning**: accept a search-prime power if needed-power/pow2 is within `avg ± PruneN·stdev`, stdevs interpolated from 5280 MPFNs. **pow2 is clamped to 125** (`MAX_STPOW2`) — at 2^399 the effective pow2 is ~217, so every large search uses extrapolated stats.
+3. **Wac-a-mole** (strategy 4 = your ini): first-better-of-3 with 177-point MUST_FIX_SELF penalty, perturbation every PERTURBATE, "locked" small primes that fed a medium conflict, SETTLE_COUNT tries then give up.
+4. Success check: `isMPFN()` (all non-search words zero, search primes ≥0) + **substitution database** (subst.db, 16k entries) tries known swaps to turn a near-miss into a winner.
+
+## Bugs spotted while reading
+
+* **Fixed in phase 0:** `strategy_3`/`strategy_4` read `locked_list` (uninitialized stack) before the
+  first `work_on_queue` writes it, so runs with a fixed RandomSeed were *not reproducible* (ASLR changes
+  the garbage). Now zero-initialized, as is `strategy_2`'s `semis_changed`. This is the only behavior
+  change from the 2022 code; goldens were captured after it.
+* `STDEVS` for prime 13, segment 95.8→127.5: endpoint `0.2301245` — almost surely a typo for `0.02301245`. Combined with the pow2 clamp, **prime-13 pruning is ~10× too loose for every large-2^k search**. (Changes search behavior — will not "fix" silently.)
+* `score_it` STRICT_SCORING: `#elif SEARCH_DEPTH >= 7` comes before `>= 8`, so prime 23 is never weighted at depth 8.
+* `strategy_2`: `semis_changed` read uninitialized on first iteration.
+* `TRY_LARGER_POWER_FIRST`, `COUNT_SUBST`, `full_search` are dead/broken; `readSubstitutionDatabase` padding has a "this does not work" comment.
+* `isNewMPFN` compares by ID<20, which no longer means "first 20 primes" under the reordered layout.
+
+## Plan
+
+**Phase 0 — repo + safety net** ✅ done
+* Layout: `src/mpfn`, `src/chainbuild`, `data/`, `configs/`, `tests/`, `docs/`; CMake (MSVC tested, gcc/clang configured).
+* Sources converted to UTF-8/LF (comment-only change), license headers → MIT.
+* Golden tests (`ctest`, ~16 s): verify, refind (production ini), refind with wide pruning, full 2^61..2^70
+  search (finds 2 MPFNs), chain builder. Deterministic across repeated runs.
+* Baseline quality metrics (seed 12345): production-ini refind finds 330/5366 (4957 pruned);
+  wide-prune refind finds **4439/5366 (82.7%)** — the number algorithm work should move.
+* Baseline speed: 2^399 depth 8 ≈ 270 finish_search/s, one core.
+* Goldens depend on MSVC `rand()`; phase 1 replaces it with an explicit LCG (same sequence) so tests are portable.
+
+**Phase 1 — cleanup** (bit-exact)
+* Runtime config: command line + ini for SEARCH_DEPTH, strategy, prune table, settle counts, data paths. SEARCH_DEPTH becomes a runtime value ≤ a compiled max; the small-prime bit layout is generated from a table instead of hand-coded constants.
+* Kill globals → `Config`, `ChainDb`, `SearchState`, `Rng` objects (prerequisite for threads). Merge strategies 1-4 into one loop with flags. Delete dead `#ifdef` paths (POWER64/256, COMPRESSED, SSE_SCORING, FLTCHK, …). Replace strstream, fixed-size buffers, `exit()` on overflow.
+* Port massage/massage1 into one `chainbuild` tool; make NUM_SMALL_PRIMES a build-the-db parameter.
+
+**Phase 2 — performance**
+* Multithreading: each search-tree leaf is independent → split the tree across 32 threads sharing the read-only chain DB. Expected ~20×+ on this box; dwarfs any micro-optimization.
+* `work_on_queue`: replace per-call `std::map` rebuild with an incremental dense medium-power count array (IDs are already dense).
+* small_prime_powers as 2×AVX-512 (12 words) ops; branchless scoring.
+* Profile-guided after that.
+
+**Phase 3 — algorithm** (measured against refind rates on the known database)
+* Refit pruning stats from the 5880-entry mpfn.db, including pow2 > 125, and model in terms of more than pow2.
+* Local search upgrades: tabu list / no-revisit hash (your idea 44), restarts, simulated-annealing acceptance instead of fixed first-better-of-3.
+* For large 2^k, hand the near-balanced residual to an exact solver: choose exponent e_p per prime so Σ v_q(σ(p^e_p)) = e_q — a small integer CSP that CP-SAT/ILP can often close where random walk stalls.
+
+**Phase 4 — GPU** (experimental)
+* Only after phase 2's dense, map-free state: one warp per walker, chain DB in L2/shared. Search tree branchiness makes this a research item, not a sure win.
