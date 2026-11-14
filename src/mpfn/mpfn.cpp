@@ -563,6 +563,12 @@ void init_bitset_lookup ()
 
 // Random number generation
 
+// The MSVC C runtime's rand() algorithm, so results are identical on every platform and match
+// output from older builds.  Returns 0..32767.
+static uint32_t rng_state = 1;
+void rng_seed (uint32_t seed) { rng_state = seed; }
+int rng_next () { rng_state = rng_state * 214013u + 2531011u; return (int) ((rng_state >> 16) & 0x7FFF); }
+
 unsigned char randoms[2048+NUM_SMALL_PRIMES];
 unsigned int randoms_index = 0;
 uint8_t randoms255[2048+NUM_SMALL_PRIMES];
@@ -570,7 +576,7 @@ unsigned int randoms255_index = 0;
 void init_randoms () {
 	unsigned char semismall[NUM_LINEAR_SMALL_PRIMES];
 	int	i, j, k;
-	srand (RANDOM_SEED ? RANDOM_SEED : (unsigned int) time (NULL));
+	rng_seed (RANDOM_SEED ? RANDOM_SEED : (unsigned int) time (NULL));
 	j = 0;
 	// Generate list of primes that will be used in a linear pass
 	for (i = SEARCH_DEPTH + 1; i < NUM_SMALL_PRIMES; i++)
@@ -580,7 +586,7 @@ void init_randoms () {
 	while (i < 2048) {
 		k = NUM_LINEAR_SMALL_PRIMES;
 		while (k) {
-			j = rand () % k;
+			j = rng_next () % k;
 			randoms[i] = (unsigned char) semismall[j];
 			semismall[j] = semismall[k-1];
 			semismall[k-1] = randoms[i];
@@ -589,7 +595,7 @@ void init_randoms () {
 	}
 	// Gerate randoms for wac-a-mole small primes
 	for (i = 0; i < sizeof (randoms255); i++) {
-		randoms255[i] = (uint8_t) rand ();
+		randoms255[i] = (uint8_t) rng_next ();
 	}
 }
 

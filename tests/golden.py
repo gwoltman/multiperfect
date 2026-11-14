@@ -6,8 +6,8 @@ compares its (normalized) output with tests/golden/<name>.gz.  The goldens were
 captured from the original, unmodified 2022 sources; refactors must reproduce
 them exactly until a behavior change is made deliberately (then --update).
 
-Note: output depends on the C runtime's rand(), so goldens are only valid for
-the MSVC runtime until the program gets its own portable RNG.
+mpfn uses its own random number generator (MSVC's rand() algorithm), so the
+goldens do not depend on the C runtime.
 """
 
 import argparse

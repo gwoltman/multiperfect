@@ -72,11 +72,13 @@ ctest --test-dir build -C Release
 ```
 
 `tests/golden.py` runs verify, refind (two pruning settings), a complete small
-search and the chain builder, and compares their output with
-`tests/golden/*.gz`. The goldens were captured from the 2022 sources (plus a
-fix for an uninitialized read that made runs nondeterministic). They depend on
-the MSVC C runtime's `rand()`. Refactors must reproduce them exactly. After an
-intentional behavior change, regenerate them with `python tests/golden.py --update`.
+search, a tightly pruned 2^373 search and the chain builder, and compares their
+output with `tests/golden/*.gz`. The goldens were captured from the 2022
+sources (plus fixes for an uninitialized read that made runs nondeterministic
+and a crash). The program has its own random number generator (the same
+sequence as MSVC's `rand()`), so the goldens should hold on any platform.
+Refactors must reproduce them exactly. After an intentional behavior change,
+regenerate them with `python tests/golden.py --update`.
 
 ## History
 
