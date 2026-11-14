@@ -36,7 +36,7 @@ endforeach()
 
 enable_testing()
 find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
-foreach(case verify refind refind_wide search chainbuild)
+foreach(case verify refind refind_wide search search_high chainbuild)
   add_test(NAME golden_${case}
     COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/golden.py
             --bin-dir $<TARGET_FILE_DIR:mpfn> --case ${case})

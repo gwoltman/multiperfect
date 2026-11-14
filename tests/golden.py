@@ -30,6 +30,10 @@ SEED = "RandomSeed=12345\n"
 PRODUCTION_INI = (ROOT / "configs" / "mpfn.ini").read_text() + SEED
 WIDE_INI = ("LastName=Woltman\nStrategy=4\nDefaultPrune=6.0\n"
             "SettleCount=3000\nConflictCheckCount=20\n" + SEED)
+# Large 2^k, where wac-a-mole and medium-prime conflicts dominate.  The power of 3
+# is fixed and pruning is tight so the whole tree takes seconds.
+HIGH_INI = ("LastName=Woltman\nStrategy=4\nDefaultPrune=0.95\nSettleCount=3000\n"
+            "ConflictCheckCount=20\nMinSubst=6\nMaxSubst=11\nOnlyPow3=107\nStats=50\n" + SEED)
 # mpfn reads its list of known MPFNs from "mpfn.srt"; data/mpfn.db is that list.
 MPFN_DATA = ["chains168.db", "subst.db", ("mpfn.db", "mpfn.srt")]
 
@@ -47,6 +51,9 @@ CASES = {
     # A complete small search (2^61..2^70) that finds two MPFNs.
     "search": [dict(prog="mpfn", args=["61", "70"], ini=PRODUCTION_INI + "Stats=500\n",
                     data=MPFN_DATA, golden="search.txt.gz")],
+    # Every search-tree leaf of 2^373 * 3^107 under tight pruning (~2850 wac-a-mole runs).
+    "search_high": [dict(prog="mpfn", args=["373", "373"], ini=HIGH_INI, data=MPFN_DATA,
+                         golden="search_high.txt.gz")],
     # Sigma chain builder.  data/chains168.db must be exactly what it produces.
     "chainbuild": [
         dict(prog="massage", args=[], data=["chains"], stdout="chains.tmp",
