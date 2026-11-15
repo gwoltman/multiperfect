@@ -254,17 +254,11 @@ int	HYPERPOWER_TRIGGER_VAL = 0;
 int	HYPER_SCORING_THRESHOLD = 1;
 int	MAX_WORSE_SCORE = 4;
 int	ONLY_POW3 = 0;
-int	START_POW3 = 0;
 
 uint64_t SCORE_MASK;			// Mask used to remove search primes and hyperpower from score_it
 
 int	SEARCHING = FALSE;
-int	TOTAL_GOOD = 0;
-int	WOQ_CALLS = 0;
-int	WOQ_DID_WORK = 0;
 
-char	refind_mpfn[8192];		// The MPFN we are trying to refind
-int	refind_multiplier;
 
 /* Handy macros */
 
@@ -435,7 +429,7 @@ typedef uint16_t ID;
 // globals
 //
 
-int	quiet_sigma_chain_failure = 0;
+thread_local int quiet_sigma_chain_failure = 0;
 short	KNOWN_MPFNS[8000][20];
 int	NUM_KNOWN_MPFNS = 0;
 
@@ -513,9 +507,42 @@ void rng_seed (uint32_t seed) { rng_state = seed; }
 int rng_next () { rng_state = rng_state * 214013u + 2531011u; return (int) ((rng_state >> 16) & 0x7FFF); }
 
 unsigned char randoms[2048+NUM_SMALL_PRIMES];
-unsigned int randoms_index = 0;
 uint8_t randoms255[2048+NUM_SMALL_PRIMES];
-unsigned int randoms255_index = 0;
+
+// A position in the precomputed random tables above (which are shared and read-only once built)
+struct random_stream {
+	unsigned int randoms_index = 0;		// Next entry of randoms (linear pass order)
+	unsigned int randoms255_index = 0;	// Next entry of randoms255
+	uint8_t next255 () { uint8_t r = randoms255[randoms255_index++]; randoms255_index &= 2047; return r; }
+};
+
+// Statistics accumulated across searches and printed every STATS calls of finish_search
+struct search_stats {
+	int	winners = 0;			// MPFNs found (directly or by substitution)
+	int	subst_winners = 0;		// MPFNs found by substitution
+	int	losers = 0;			// finish_search calls that could not balance the small and medium powers
+	int	total_good = 0;			// finish_search calls that balanced (reset by the hyperpower loop)
+	int	woq_calls = 0;			// Counted work_on_queue calls since the last stats line
+	int	woq_did_work = 0;		// ... of which resolved at least one medium-prime conflict
+	int	statscount = 0;			// finish_search calls since the last stats line
+	int	good = 0;			// ... that balanced
+	int	loop_free = 0;			// ... that balanced and were not in a medium-prime loop
+	double	pow2 = 0.0;			// ... sum of the starting net power of 2
+	int	badin = 0;			// ... that started in a medium-prime loop
+	int	delooped = 0;			// ... of those, that balanced
+};
+
+// State that outlives a single search_state: refind and the search loop create a search_state per known MPFN or power
+// of two, but the random stream and statistics continue across them.  Searches running in parallel each need their own.
+struct search_context {
+	random_stream rs;
+	search_stats stats;
+	int	start_pow3 = 0;			// Power of 3 to resume an interrupted search at (used once, then cleared)
+	char	refind_mpfn[8192] = {0};	// The known MPFN being refound (refind mode)
+	int	refind_multiplier = 0;		// Its multiplier, or 0 when not refinding
+};
+
+search_context main_context;
 void init_randoms () {
 	unsigned char semismall[NUM_SMALL_PRIMES];
 	int	i, j, k;
@@ -729,13 +756,12 @@ public:
 	int first_semi_block_needing_work () { return (next_semi_block_needing_work (NUM_SMALL_PRIME_WORDS)); }
 	int next_semi_block_needing_work (int blk) { while (--blk >= NUM_WAC_A_MOLE_WORDS) if (!is_semi_block_finished (blk)) return (blk); return (0); }
 	int is_semi_block_finished (int blk) { return (c.Power64[blk] == zerovals[blk]); }
-	int random_semi_in_block_needing_work (int blk)
+	int random_semi_in_block_needing_work (int blk, random_stream &rs)
 	{
 		int	r;
 		unsigned long i;
 		// Get a random shift count
-		r = (int) randoms255[randoms255_index++] & 63;
-		randoms255_index &= 2047;
+		r = (int) rs.next255 () & 63;
 		// Apply random shift, find first set bit
 		_BitScanForward64 (&i, _rotr64 (c.Power64[blk] ^ zerovals[blk], r));
 		i = (i + r) & 63;
@@ -862,12 +888,11 @@ public:
 	int get_num_needing_work () { return num_needing_work; }
 
 	// Return the next random wac-a-mole prime to work on
-	int get_next_work_needed () {
+	int get_next_work_needed (random_stream &rs) {
 		unsigned int r;      // Random number from 0 to num_needing_work-1
 
 		// pick a random prime
-		r = ((int) randoms255[randoms255_index++] * num_needing_work) >> 8;
-		randoms255_index &= 2047;
+		r = ((int) rs.next255 () * num_needing_work) >> 8;
 
 		// Small primes are packed into variable-width bitfields; PEXT extracts them
 		// Adapted from code by Juha Järvi found on Stanford's bit hacks web page
@@ -1115,7 +1140,7 @@ unsigned char num_mediums[MAX_PRIME_DATABASE_SIZE] = {0};
 class search_state {
 public:
 	// Constructor
-	search_state () {}
+	search_state (search_context *context = &main_context) : ctx (context) {}
 	// Destructor
 	~search_state () {}
 
@@ -1257,6 +1282,7 @@ private:
 	small_prime_powers net_powers[MAX_SEARCH_DEPTH+1];	// The net powers, one for each level of the search tree
 	//std::map<ID,char> saved_medium_powers_above_one;	// Copy of the medium powers greater than one
 	int	search_depth;				// How far down the search depth tree we've descended
+	search_context *ctx;				// Random stream and statistics shared with other searches
 	int	conflicted;				// TRUE if last work_on_queue failed due to a loop
 };
 
@@ -1269,9 +1295,6 @@ static ID *ListBuffer = NULL;
 static int ListBufferSize = 0;
 static ID *BigListBuffer = NULL;
 static int BigListBufferSize = 0;
-static int Winners = 0;
-static int SubstWinners = 0;
-static int Losers = 0;
 
 //
 // Utility Routines
@@ -1282,8 +1305,8 @@ void sigma_chain_failure (
 	int	p,
 	int	pow)
 {
-static int last_p = 0;
-static int last_pow = 0;
+static thread_local int last_p = 0;
+static thread_local int last_pow = 0;
 	if (quiet_sigma_chain_failure) return;
 	if (p == last_p && pow <= last_pow) return;
 	last_p = p;
@@ -1756,7 +1779,7 @@ void search_state::work_on_queue (
 	std::map<ID,char>::iterator it2;
 	int	i, done;
 
-	if (count_in_stats) WOQ_CALLS++;
+	if (count_in_stats) ctx->stats.woq_calls++;
 
 // Add up all the medium powers in the added sigma chains
 
@@ -1808,7 +1831,7 @@ void search_state::work_on_queue (
 
 			// We'll need to rescan the medium powers from scratch since we're about to add and subtract medium powers
 			done = FALSE;
-			if (count_in_stats) { WOQ_DID_WORK++; count_in_stats = 0; }
+			if (count_in_stats) { ctx->stats.woq_did_work++; count_in_stats = 0; }
 //std::cout << prime_database.get_prime_string (p) << " from " << old_power << " to " << new_power << '\n';
 
 			// Subtract the old high-power sigma chain
@@ -1905,7 +1928,7 @@ void search_state::winner ()
 		if (strcmp (DISCOVERER, "Woltman") != 0) std::cout << "&Woltman";
 	}
 	std::cout << '|' << *this << "\n\n" << std::flush;
-	Winners++;
+	ctx->stats.winners++;
 }
 
 int small_prime_powers::multiplier ()
@@ -2019,7 +2042,7 @@ void inline search_state::find_subst (
 				apply_subst (sub, direction, 1);
 				if (net_powers[SEARCH_DEPTH].isMPFN ()) {
 					winner ();
-					SubstWinners++;
+					ctx->stats.subst_winners++;
 				}
 				apply_subst (sub, !direction, 0);
 				break;
@@ -2055,7 +2078,7 @@ int search_state::work_on_semis (
 			int	old_power, new_power;
 			sigma_chain *sc;
 
-			p = trial_net_powers->random_semi_in_block_needing_work (blk);
+			p = trial_net_powers->random_semi_in_block_needing_work (blk, ctx->rs);
 			if (locked_list != NULL && bittst (locked_list, p)) {
 				j += 4;	// Hack! Find a better solution! don't dwell too long on a blk containing out-of-whack locked semi
 				continue;
@@ -2271,7 +2294,7 @@ bool search_state::traverse ()
 			search_depth++;
 			if (search_depth == 1) net_stats_init ();
 			if (search_depth == 1 && ONLY_POW3) power = ONLY_POW3;
-			else if (search_depth == 1 && START_POW3) power = START_POW3, START_POW3 = 0;
+			else if (search_depth == 1 && ctx->start_pow3) power = ctx->start_pow3, ctx->start_pow3 = 0;
 			else power = min_heuristic_power ();
 		}
 
@@ -2322,20 +2345,15 @@ bool search_state::traverse ()
 // Finish off an MPFN search.
 void search_state::finish_search ()
 {
-static	int	statscount = 0;
-static	int	good = 0;
-static	int	loop_free = 0;
-static	double	pow2 = 0.0;
 	int	startpow2;
-static	int	badin = 0;
-static	int	delooped = 0;
-	int	old_winners_value = Winners;
+	search_stats &st = ctx->stats;
+	int	old_winners_value = st.winners;
 	int	loopy;
 	int	i, pass, semis_changed, result;
 	sigma_chain *sc;
 
 	// Gather stats on resolving conflicts and average power-of-2
-	loopy = conflicted; if (loopy) badin++;
+	loopy = conflicted; if (loopy) st.badin++;
 	startpow2 = net_powers[SEARCH_DEPTH].get2();
 
 	// Clear small powers from last finish_search attempt
@@ -2350,11 +2368,11 @@ static	int	delooped = 0;
 // Do some configurable number of linear "passes" where each small prime is adjusted once
 
 	for (pass = 0; pass < LINEAR_PASSES; pass++) {
-		if (randoms_index >= 2048) randoms_index = 0;
+		if (ctx->rs.randoms_index >= 2048) ctx->rs.randoms_index = 0;
 		for (i = 0; i < NUM_LINEAR_SMALL_PRIMES; i++) {
 			int	power, more_power;
 			unsigned char p;
-			p = randoms[randoms_index++];
+			p = randoms[ctx->rs.randoms_index++];
 			if (p == HYPERPOWER) continue;
 			more_power = net_powers[SEARCH_DEPTH].get(p);
 			net_stat (pass > 0, p, more_power);
@@ -2383,7 +2401,7 @@ static	int	delooped = 0;
 
 // Prune if the MPFN index is not close to an integer (tried this when looking for an MPFN-11)
 
-	pow2 += startpow2;
+	st.pow2 += startpow2;
 
 // Call routine that will implement one of our search strategies
 
@@ -2392,7 +2410,7 @@ static	int	delooped = 0;
 // Increment loser count in we did not find a set of powers that balanced
 
 	if (!result) {
-		Losers++;
+		st.losers++;
 		goto exit;
 	}
 
@@ -2400,12 +2418,12 @@ static	int	delooped = 0;
 
 	if (HYPERPOWER && net_powers[SEARCH_DEPTH].get(HYPERPOWER)) goto exit;
 //cout << "w ";
-	good++;
-	TOTAL_GOOD++;
+	st.good++;
+	st.total_good++;
 
 
-	loop_free++;
-	if (loopy) delooped++;
+	st.loop_free++;
+	if (loopy) st.delooped++;
 
 // See if the powers above result in a mpfn
 
@@ -2462,12 +2480,12 @@ static	int	delooped = 0;
 		}
 	}
 
-	if (refind_multiplier && old_winners_value == Winners) {
+	if (ctx->refind_multiplier && old_winners_value == st.winners) {
 		std::cout << "\n\nNON-WINNER:\n" << *this << '\n' << std::flush;
 
 		// Parse the MPFN we were trying to find
 		std::map<ID,short,primeDBclasscomp> mpfn_powers;
-		std::istrstream s2 (refind_mpfn);
+		std::istrstream s2 (ctx->refind_mpfn);
 		for ( ; ; ) {
 			char	buf[1000];
 			char	*bufp;
@@ -2523,16 +2541,16 @@ static	int	delooped = 0;
 		std::strstream line3;
 		int	multiplier = (line1_less_than_line2 ? 1 : -1);
 		power = net_powers[SEARCH_DEPTH].get2();
-		if (refind_multiplier % 2 == 0) power--; if (refind_multiplier % 4 == 0) power--;  if (refind_multiplier % 8 == 0) power--;
+		if (ctx->refind_multiplier % 2 == 0) power--; if (ctx->refind_multiplier % 4 == 0) power--;  if (ctx->refind_multiplier % 8 == 0) power--;
 		diffs[0] = (multiplier * power);
-		power = net_powers[SEARCH_DEPTH].get3(); if (refind_multiplier % 3 == 0) power--; if (refind_multiplier % 9 == 0) power--;
+		power = net_powers[SEARCH_DEPTH].get3(); if (ctx->refind_multiplier % 3 == 0) power--; if (ctx->refind_multiplier % 9 == 0) power--;
 		diffs[1] = (multiplier * power);
 		for (i = 2; i <= SEARCH_DEPTH; i++) {
 			power = net_powers[SEARCH_DEPTH].get(i);
-			if (i == 2 && refind_multiplier % 5 == 0) power--;
-			if (i == 3 && refind_multiplier % 7 == 0) power--;
-			if (i == 4 && refind_multiplier % 11 == 0) power--;
-			if (i == 5 && refind_multiplier % 13 == 0) power--;
+			if (i == 2 && ctx->refind_multiplier % 5 == 0) power--;
+			if (i == 3 && ctx->refind_multiplier % 7 == 0) power--;
+			if (i == 4 && ctx->refind_multiplier % 11 == 0) power--;
+			if (i == 5 && ctx->refind_multiplier % 13 == 0) power--;
 			diffs[i] = (multiplier * power);
 		}
 		line3 << diffs[0];
@@ -2549,19 +2567,19 @@ exit:
 
 // Print out the stats
 
-	if (++statscount == STATS && STATS != 0) {
-		std::cout << "Good: " << loop_free << " / " << good;
-		if (SEARCH_LOOPS && badin > 0) std::cout << ", delooped: " << delooped << " / " << badin;
-		std::cout << ", big conflicts: " << WOQ_DID_WORK << " / " << WOQ_CALLS;
-		std::cout << ", avgpow2 = " << ((unsigned long) (-pow2 / STATS * 100.0)) / 100.0 << '\n' << std::flush;
-		statscount = 0;
-		good = 0;
-		loop_free = 0;
-		pow2 = 0.0;
-		delooped = 0;
-		badin = 0;
-		WOQ_CALLS = 0;
-		WOQ_DID_WORK = 0;
+	if (++st.statscount == STATS && STATS != 0) {
+		std::cout << "Good: " << st.loop_free << " / " << st.good;
+		if (SEARCH_LOOPS && st.badin > 0) std::cout << ", delooped: " << st.delooped << " / " << st.badin;
+		std::cout << ", big conflicts: " << st.woq_did_work << " / " << st.woq_calls;
+		std::cout << ", avgpow2 = " << ((unsigned long) (-st.pow2 / STATS * 100.0)) / 100.0 << '\n' << std::flush;
+		st.statscount = 0;
+		st.good = 0;
+		st.loop_free = 0;
+		st.pow2 = 0.0;
+		st.delooped = 0;
+		st.badin = 0;
+		st.woq_calls = 0;
+		st.woq_did_work = 0;
 	 }
 }
 
@@ -2645,7 +2663,7 @@ int search_state::wac_a_mole (
 					continue;
 				}
 			}
-			p = score1.get_next_work_needed ();
+			p = score1.get_next_work_needed (ctx->rs);
 			old_power = small_powers[p];
 			more_power = net_powers[SEARCH_DEPTH].get (p);
 			net_stat (2, p, more_power);
@@ -2696,7 +2714,7 @@ int search_state::wac_a_mole (
 					break;
 				}
 			}
-			p = score1.get_next_work_needed ();
+			p = score1.get_next_work_needed (ctx->rs);
 			old_power = small_powers[p];
 			more_power = net_powers[SEARCH_DEPTH].get (p);
 			net_stat (2, p, more_power);
@@ -2829,7 +2847,7 @@ int __cdecl main (int argc, char *argv[])
 	}
 	if (argc > argnum) pow2 = atoi (argv[argnum++]);
 	if (argc > argnum) pow2end = atoi (argv[argnum++]);
-	if (argc > argnum) START_POW3 = atoi (argv[argnum++]);	// a crude way to continue an interrupted search
+	if (argc > argnum) main_context.start_pow3 = atoi (argv[argnum++]);	// a crude way to continue an interrupted search
 	if (pow2 > pow2end) pow2end = pow2;
 
 // Get the options
@@ -3008,9 +3026,9 @@ int __cdecl main (int argc, char *argv[])
 				consecutive_no_good = 0;
 				for (HYPERPOWER_INC = 2; consecutive_no_good < 2; HYPERPOWER_INC++) {
 					std::cout << "Hyperpower is " << prime_database.get_prime_string(HYPERPOWER) << "^+" << HYPERPOWER_INC << '\n';
-					TOTAL_GOOD = 0;
+					main_context.stats.total_good = 0;
 					searchForMpfn (i);
-					if (TOTAL_GOOD == 0) consecutive_no_good++;
+					if (main_context.stats.total_good == 0) consecutive_no_good++;
 					else consecutive_no_good = 0;
 				}
 			}
@@ -3441,7 +3459,7 @@ void refindMpfnDatabase ()
 
 // Get the line
 
-		f.getline (refind_mpfn, sizeof (refind_mpfn), '\n');
+		f.getline (main_context.refind_mpfn, sizeof (main_context.refind_mpfn), '\n');
 		if (f.eof ()) break;
 		std::cout << "-------------------\n";
 
@@ -3449,23 +3467,23 @@ void refindMpfnDatabase ()
 
 		{
 			search_state ss;
-			verifyLine (ss, refind_mpfn);
+			verifyLine (ss, main_context.refind_mpfn);
 			if (!ss.isMPFN ()) {
-				std::cout << "BAD!!: " << refind_mpfn << '\n';
+				std::cout << "BAD!!: " << main_context.refind_mpfn << '\n';
 				continue;
 			}
-			refind_multiplier = ss.multiplier ();
+			main_context.refind_multiplier = ss.multiplier ();
 		}
 		count++;
 
 // Print out the line
 
-		memcpy (buf, refind_mpfn, 166); buf[166] = 0;
+		memcpy (buf, main_context.refind_mpfn, 166); buf[166] = 0;
 		std::cout << buf << '\n';
 
 // Process the power of two
 
-		std::istrstream s2 (refind_mpfn);
+		std::istrstream s2 (main_context.refind_mpfn);
 		eatwhite (s2);
 		s2.ignore ();
 		if (s2.peek () == '.') {
@@ -3524,9 +3542,10 @@ pruned:			std::cout << "    FAIL: Pruned at prime: " << prime_database.get_prime
 		}
 	}
 
-	std::cout << "Found: " << Winners << ", Not Found: " << count-Winners << '\n';
-	std::cout << "Pruned: " << pruned << ", looped: " << looped << ", search failed: " << count-Winners-pruned-looped << '\n';
-	std::cout << "Substitutions: " << SubstWinners << ", Losers: " << Losers << '\n';
+	search_stats &st = main_context.stats;
+	std::cout << "Found: " << st.winners << ", Not Found: " << count-st.winners << '\n';
+	std::cout << "Pruned: " << pruned << ", looped: " << looped << ", search failed: " << count-st.winners-pruned-looped << '\n';
+	std::cout << "Substitutions: " << st.subst_winners << ", Losers: " << st.losers << '\n';
 }
 
 

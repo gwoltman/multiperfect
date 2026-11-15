@@ -121,6 +121,12 @@ Baseline (MSVC 14.44 /O2 /arch:AVX2, this machine):
   and 4. The depth-8 scoring quirk (prime 23 never weighted) is preserved on purpose.
 * ✅ Strategies 1-4 merged into one `wac_a_mole (first_better, locked)` (−472 lines), byte-identical for
   each strategy. Invalid Strategy values are now rejected (they used to leave the result uninitialized).
+* ✅ Mutable search state moved off globals: the random-table positions, all counters and finish_search's
+  statics, the resume power of 3 and the refind target now live in a `search_context` (random stream +
+  `search_stats`) that each `search_state` points to; one shared context keeps single-threaded output
+  byte-identical. Diagnostics (`quiet_sigma_chain_failure`, the not-found dedupe) are `thread_local`.
+  During a search only read-only globals remain (settings, chain database, substitutions, random tables);
+  stdout is the one shared resource left for phase 2.
 * Search depth: practical range is ≤ 6 (≤ 8 at most); the time is in wac-a-mole, so the
   traverse/pruning code only needs to be clear, not fast.
 * Runtime config: command line + ini for SEARCH_DEPTH, strategy, prune table, settle counts, data paths. SEARCH_DEPTH becomes a runtime value ≤ a compiled max; the small-prime bit layout is generated from a table instead of hand-coded constants.
