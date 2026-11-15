@@ -151,6 +151,7 @@
 #include <x86intrin.h>
 #define _rotr64(a,b)		__rorq(a,b)
 #define _BitScanForward64(a,b)	*(a) = __bsfq(b)
+#define _BitScanReverse64(a,b)	*(a) = __bsrq(b)
 #include "stdlib.h"
 #include "inttypes.h"
 #include "unistd.h"
@@ -1795,6 +1796,41 @@ void search_state::make_powers_map(std::map<ID,int> &Powers)
 
 
 
+// Medium prime powers for work_on_queue, indexed by prime ID.  This replaces a std::map<ID,int> that was rebuilt on every
+// call.  A bitset records which IDs have been touched (the map's keys); keys are never removed during a call.
+struct medium_power_counts {
+	int	count[MAX_PRIME_DATABASE_SIZE];
+	uint64_t touched[(MAX_PRIME_DATABASE_SIZE+63)/64];
+
+	int &operator[] (ID id) { touched[id >> 6] |= 1ULL << (id & 63); return count[id]; }
+	bool has (ID id) { return (touched[id >> 6] >> (id & 63)) & 1; }
+
+	// Return the largest touched ID below limit, or -1.  limit = MAX_PRIME_DATABASE_SIZE means no limit.
+	int below (int limit) {
+		if (limit <= 0) return (-1);
+		int	i = limit - 1, w = i >> 6;
+		uint64_t bits = touched[w] & (~0ULL >> (63 - (i & 63)));
+		for ( ; ; ) {
+			if (bits) { unsigned long r; _BitScanReverse64 (&r, bits); return ((w << 6) + (int) r); }
+			if (--w < 0) return (-1);
+			bits = touched[w];
+		}
+	}
+
+	// Zero the touched entries, ready for the next call
+	void clear () {
+		for (int w = 0; w < (MAX_PRIME_DATABASE_SIZE+63)/64; w++) {
+			while (touched[w]) {
+				unsigned long r;
+				_BitScanForward64 (&r, touched[w]);
+				count[(w << 6) + r] = 0;
+				touched[w] &= touched[w] - 1;
+			}
+		}
+	}
+};
+static thread_local medium_power_counts medium_power_scratch;
+
 // Work on the resolving any conflicts in the medium powers.  Ideally all medium powers are zero or one, but sometimes a conflict occurs
 // and we must resort to higher powers.  It is important that NUM_SMALL_PRIMES is large enough so that conflicts are not too common.
 void search_state::work_on_queue (
@@ -1803,10 +1839,9 @@ void search_state::work_on_queue (
 {
 	ID	p, *m, failed_chain;
 	sigma_chain *sc;
-	std::map<ID,int> medium_powers;
-	std::map<ID,int>::reverse_iterator it;
+	medium_power_counts &medium_powers = medium_power_scratch;
 	std::map<ID,char>::iterator it2;
-	int	i, done;
+	int	i, done, base, pid;
 
 	if (count_in_stats) ctx->stats.woq_calls++;
 
@@ -1828,7 +1863,7 @@ void search_state::work_on_queue (
 		sc = sigma_chain_database.get_sigma_chain (it2->first, 1);
 		for (m = sc->get_medium_list (); *m; m++) medium_powers[*m] -= it2->second;
 		// Make sure this medium is in the medium_powers map so that the loop below will check that this medium is in a balanced state
-		if (medium_powers.find (it2->first) == medium_powers.end()) medium_powers[it2->first] = 0;
+		if (!medium_powers.has (it2->first)) medium_powers[it2->first] = 0;
 	}
 
 // Correct medium powers as necessary
@@ -1836,15 +1871,17 @@ void search_state::work_on_queue (
 	failed_chain = 0;
 	for (i = 0; i < BIG_SETTLE_COUNT; i++) {
 		done = TRUE;		// Assume we will not find any conflicts
-		for (it = medium_powers.rbegin(); it != medium_powers.rend(); it++) {
+		// Visit the medium primes in decreasing ID order the way the original std::map reverse iterator did: base is the
+		// key after the current one, so a key inserted between the current and the previous key is visited next.
+		for (base = MAX_PRIME_DATABASE_SIZE; (pid = medium_powers.below (base)) >= 0; base = medium_powers.below (base)) {
 			int	old_power, new_power;
 
 			// Bypass prime where we could not get a sigma chain in hopes the medium power eventually changes
-			p = it->first;
+			p = (ID) pid;
 			if (p == failed_chain) continue;
 
 			// Check if we need to undo a previously added high-power sigma chain
-			new_power = it->second;
+			new_power = medium_powers.count[p];
 			if (new_power <= 1) {
 				std::map<ID,char>::iterator it2;
 				if ((it2 = medium_powers_above_one.find (p)) == medium_powers_above_one.end()) continue;
@@ -1923,7 +1960,7 @@ void search_state::work_on_queue (
 // Return success if there were no failed chains and we finished before the settle_count expired
 
 	conflicted = failed_chain || !done;
-//	if (conflicted) std::cout << "Looped!\n";
+	medium_powers.clear ();
 }
 
 int search_state::isNewMPFN ()
