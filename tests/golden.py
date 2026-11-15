@@ -27,6 +27,23 @@ GOLDEN = ROOT / "tests" / "golden"
 EXE = ".exe" if os.name == "nt" else ""
 
 SEED = "RandomSeed=12345\n"
+
+
+def with_settings(ini, **settings):
+    """Set ini keys, replacing existing lines.  mpfn uses the first occurrence of a key, so appending a key the ini
+    already has would be silently ignored."""
+    lines = ini.splitlines()
+    for key, value in settings.items():
+        line = f"{key}={value}"
+        for i, l in enumerate(lines):
+            if l.split("=", 1)[0].strip() == key:
+                lines[i] = line
+                break
+        else:
+            lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
 PRODUCTION_INI = (ROOT / "configs" / "mpfn.ini").read_text() + SEED
 # The production settings before the fitted pruning tables became the default: built-in tables, original multipliers
 BUILTIN_INI = ("LastName=Woltman\nStrategy=4\nSearchDepth=8\nPrune1=4.4\nPrune2=3.8\nPrune3=3.7\nPrune4=3.6\n"
@@ -67,7 +84,7 @@ CASES = {
     "refind_d6": [dict(prog="mpfn", args=["-r"], ini=wide_ini(4) + "SearchDepth=6\n",
                        data=MPFN_DATA, golden="refind_d6.txt.gz")],
     # A complete small search (2^66..2^67) with the production settings.
-    "search": [dict(prog="mpfn", args=["66", "67"], ini=PRODUCTION_INI + "Stats=500\n",
+    "search": [dict(prog="mpfn", args=["66", "67"], ini=with_settings(PRODUCTION_INI, Stats=500),
                     data=MPFN_DATA, golden="search.txt.gz")],
     # Every search-tree leaf of 2^373 * 3^107 under tight pruning (~2850 wac-a-mole runs).
     "search_high": [dict(prog="mpfn", args=["373", "373"], ini=HIGH_INI, data=MPFN_DATA,
@@ -75,13 +92,14 @@ CASES = {
     # The same two searches on worker threads.  Each pair must match one golden: the output may depend
     # on SplitDepth and the seed, but never on the number of threads.
     **{f"search_par_t{t}": [dict(prog="mpfn", args=["66", "67"],
-                                 ini=PRODUCTION_INI + f"Stats=500\nThreads={t}\n",
+                                 ini=with_settings(PRODUCTION_INI, Stats=500, Threads=t),
                                  data=MPFN_DATA, golden="search_par.txt.gz")] for t in (2, 7)},
     **{f"search_high_par_t{t}": [dict(prog="mpfn", args=["373", "373"], ini=HIGH_INI + f"Threads={t}\n",
                                       data=MPFN_DATA, golden="search_high_par.txt.gz")] for t in (3, 16)},
     # Best-first: the best half of each 2^k's leaves in rank order; must not depend on the thread count either.
     **{f"search_bf_t{t}": [dict(prog="mpfn", args=["66", "67"],
-                                ini=PRODUCTION_INI + f"Stats=500\nThreads={t}\nBestFirst=1\nBestFirstFraction=0.5\n",
+                                ini=with_settings(PRODUCTION_INI, Stats=500, Threads=t, BestFirst=1,
+                                                  BestFirstFraction=0.5),
                                 data=MPFN_DATA, golden="search_bf.txt.gz")] for t in (2, 7)},
     # Sigma chain builder.  data/chains168.db must be exactly what it produces.
     "chainbuild": [

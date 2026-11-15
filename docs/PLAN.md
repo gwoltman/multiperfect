@@ -255,6 +255,12 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
   best 21% — collecting leaves from a much wider tree costs time (not prep_for_search: ranking before prep was no
   faster). So widen PruneN a little and run the best ~40%.
 * All MPFNs found were already known.
+* Not the production default. Head to head at depth 8 on 2^160..2^165 (202 known MPFNs; 32 threads, seed 20261115;
+  runs/production_old_vs_new_160-165): the production ini (prune shape x1.4, no best-first) found 45 MPFNs in 380 s;
+  the same with prune x1.6 and BestFirst=1, BestFirstFraction=0.4 found 49 in 513 s — 19% fewer per hour. The depth-6
+  gain does not carry over: at depth 8 collecting the wider tree (68M leaves) costs a lot, and the ranking's edge over
+  the narrower box is smaller. Worth retrying with a fraction/widening tuned for depth 8 (e.g. x1.5 and 0.6), or with
+  cheaper leaf collection.
 * Refit pruning stats from the 5880-entry mpfn.db, including pow2 > 125, and model in terms of more than pow2.
 * Local search upgrades: tabu list / no-revisit hash (your idea 44), restarts, simulated-annealing acceptance instead of fixed first-better-of-3.
 * For large 2^k, hand the near-balanced residual to an exact solver: choose exponent e_p per prime so Σ v_q(σ(p^e_p)) = e_q — a small integer CSP that CP-SAT/ILP can often close where random walk stalls.
