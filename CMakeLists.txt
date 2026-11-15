@@ -46,6 +46,10 @@ endforeach()
 add_test(NAME data_mpfn
   COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/verify_mpfn.py ${CMAKE_SOURCE_DIR}/data/mpfn.db)
 
+# data/mpfn.srt must be data/mpfn.db sorted
+add_test(NAME data_mpfn_sorted
+  COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/sort_mpfn.py --check)
+
 # Arithmetic consistency of the raw and processed sigma chain data
 add_test(NAME data_chains
   COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/check_chains.py

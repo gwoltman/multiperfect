@@ -12,9 +12,10 @@ The pre-cleanup working directory was backed up as `starting_point/` (read-only,
 | `massage.cpp`, `massage1.cpp` (top level) | | Current chain builder (2021, 168 + 30 "additional" small primes). `mpfn/` copies are 2011. |
 
 Data: `chains` (raw Sorli factorizations) → `massage` → `chains.tmp` → `massage1` → `chains168.db` (12,298 chains).
-`mpfn.db` (top level, Sep 2022, 5880 lines) is the newest MPFN list and the one this repo keeps; the program
-reads it under the name `mpfn.srt`. The old `mpfn.srt` (5370, Apr 2021) was dropped: it is the 5366 valid entries
-of `mpfn.db` plus 4 entries that are **not MPFNs** (see below).
+`mpfn.db` (top level, Sep 2022, 5880 lines) is the newest MPFN list and the master in this repo. `mpfn.srt`,
+which the program reads, is generated from it by `tools/sort_mpfn.py` (a port of the old `sort.cpp` with exact
+big-integer comparison; it reproduces the 2021 file's order exactly). The 2021 `mpfn.srt` (5370) was the 5366
+valid entries of `mpfn.db` plus 4 entries that are **not MPFNs** (see below); the regenerated one has all 5880.
 
 **Known MPFN verification** — `tools/verify_mpfn.py` (ctest `data_mpfn`) checks every entry with exact arithmetic,
 independently of the chain database: factors prime (Miller-Rabin), primes increasing, σ(n)/n an integer.
@@ -105,8 +106,9 @@ Baseline (MSVC 14.44 /O2 /arch:AVX2, this machine):
 * Sources converted to UTF-8/LF (comment-only change), license headers → MIT.
 * Golden tests (`ctest`, ~16 s): verify, refind (production ini), refind with wide pruning, full 2^61..2^70
   search (finds 2 MPFNs), chain builder. Deterministic across repeated runs.
-* Baseline quality metrics (seed 12345, all 5880 known MPFNs): production-ini refind finds 351 (5425 pruned);
-  wide-prune refind finds **4712/5880 (80.1%)** — the number algorithm work should move.
+* Baseline quality metrics (seed 12345, all 5880 known MPFNs in mpfn.srt order): production-ini refind finds
+  355 (5425 pruned); wide-prune refind finds **4694/5880 (79.8%)** — the number algorithm work should move.
+  Just reordering the list moved this by ±0.4% (4712 in mpfn.db order), so compare algorithms over several seeds.
 * Baseline speed: 2^399 depth 8 ≈ 270 finish_search/s, one core.
 * `rand()` replaced by a built-in LCG with MSVC's sequence (goldens unchanged), so tests are portable.
 * `search_high` golden: full 2^373·3^107 tree under tight pruning, covering wac-a-mole at large 2^k.

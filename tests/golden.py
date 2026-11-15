@@ -34,8 +34,8 @@ WIDE_INI = ("LastName=Woltman\nStrategy=4\nDefaultPrune=6.0\n"
 # is fixed and pruning is tight so the whole tree takes seconds.
 HIGH_INI = ("LastName=Woltman\nStrategy=4\nDefaultPrune=0.95\nSettleCount=3000\n"
             "ConflictCheckCount=20\nMinSubst=6\nMaxSubst=11\nOnlyPow3=107\nStats=50\n" + SEED)
-# mpfn reads its list of known MPFNs from "mpfn.srt"; data/mpfn.db is that list.
-MPFN_DATA = ["chains168.db", "subst.db", ("mpfn.db", "mpfn.srt")]
+# data/mpfn.srt is data/mpfn.db sorted by tools/sort_mpfn.py
+MPFN_DATA = ["chains168.db", "subst.db", "mpfn.srt"]
 
 # name -> list of steps; each step runs a program and checks one output.
 CASES = {

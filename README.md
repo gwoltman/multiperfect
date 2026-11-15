@@ -36,7 +36,7 @@ builds are configured but not yet tested.
 
 `mpfn` reads `chains168.db`, `subst.db`, `mpfn.srt` and `mpfn.ini` from the
 current directory, so run it from a directory holding copies of the files in
-`data/` and `configs/`, with `data/mpfn.db` copied as `mpfn.srt`.
+`data/` and `configs/`.
 
 ```bash
 mpfn 61 70        # search starting powers of two 2^61 .. 2^70
@@ -55,12 +55,14 @@ constants in `src/mpfn/mpfn.cpp`; making them runtime options is phase 1 of the 
 | `data/chains` | Raw sigma chain factorizations (much of it from Ron Sorli). |
 | `data/chains168.db` | Processed sigma chains for 168 small primes, read by `mpfn`. Exactly the output of `massage` + `massage1` on `data/chains` (checked by the tests). |
 | `data/subst.db` | Substitutions that convert near-misses into MPFNs. |
-| `data/mpfn.db` | Known MPFNs (2022, 5880 entries), read by `mpfn` as `mpfn.srt`. |
+| `data/mpfn.db` | Known MPFNs (2022, 5880 entries), the master list; add new MPFNs here. |
+| `data/mpfn.srt` | `mpfn.db` sorted by `tools/sort_mpfn.py` (by power of 2, then 3, …), read by `mpfn`. |
 
 `tools/verify_mpfn.py` checks every known MPFN with exact arithmetic, without
 using the chain database. `tools/check_chains.py` verifies the arithmetic of
 both chain files. Both run under `ctest`. `tools/make_raw_chain.py p e`
-computes a new raw chain entry.
+computes a new raw chain entry. After editing `data/mpfn.db`, run
+`tools/sort_mpfn.py` to regenerate `data/mpfn.srt` (a test checks it is current).
 
 The list of known multiperfect numbers builds on Achim Flammenkamp's
 database (<https://wwwhomes.uni-bielefeld.de/achim/mpn.html>).
