@@ -266,6 +266,7 @@ int	MAX_WORSE_SCORE = 4;
 int	ONLY_POW3 = 0;
 float	HEURISTIC_WINDOW = 2.0f;	// Extra std deviations beyond PruneN when choosing which powers of the next search prime to try.
 				// They are tried before their sigma chain is added, so the chain can move a power into or out of range.
+char	LEAF_LOG[260] = {0};		// If set, write one CSV line per wac-a-mole run to this file
 int	COUNT_LEAVES = 0;		// Only count the search-tree leaves that survive pruning (to measure pruning)
 int	THREADS = 1;			// Threads searching in parallel; 1 is the original sequential search
 int	SPLIT_DEPTH = 5;		// With THREADS > 1, each node at this search depth is a separate unit of work
@@ -603,6 +604,7 @@ struct search_context {
 	char	refind_mpfn[8192] = {0};	// The known MPFN being refound (refind mode)
 	int	refind_multiplier = 0;		// Its multiplier, or 0 when not refinding
 	std::ostream *out = &std::cout;		// Where this search's output goes
+	std::ostream *leaf_log = NULL;		// Where LeafLog lines go (NULL = not logging)
 	bool	print_stats = true;		// Print a stats line every STATS calls of finish_search
 };
 
@@ -1282,6 +1284,17 @@ public:
 
 	// Search the subtree below this node with a fresh context, saving the results in unit (see parallelSearch)
 	void run_subtree (search_unit *unit, int two_power);
+
+	// LeafLog: features of the leaf before wac-a-mole, and the score at checkpoints during it
+	void leaf_features (std::ostream &os);
+	void note_progress (int step, score_and_select &score) {
+		if (step == 100) progress[0] = score.get_score (), progress[1] = score.get_num_needing_work ();
+		if (step == 300) progress[2] = score.get_score (), progress[3] = score.get_num_needing_work ();
+		if (step == 1000) progress[4] = score.get_score (), progress[5] = score.get_num_needing_work ();
+		if (score.get_score () < best_score) best_score = score.get_score ();
+		last_step = step;
+	}
+	int	progress[6], best_score, last_step;
 
 	// Test the heuristics.  TRUE means we should test this candidate.
 	bool test_heuristics (bool prepped_for_search = FALSE);
@@ -2389,6 +2402,40 @@ void search_state::validate ()
 		assert (compare.get(p) == net_powers[SEARCH_DEPTH].get(p));
 }
 
+// LeafLog columns.  Features are taken after the linear passes, just before wac-a-mole.
+std::string leaf_log_header ()
+{
+	std::string h = "two_power";
+	for (ID p = 1; p <= SEARCH_DEPTH; p++) h += ",e" + std::string (prime_database.get_prime_string (p));
+	h += ",pow2_left";
+	for (ID p = 1; p <= SEARCH_DEPTH; p++) h += ",net" + std::string (prime_database.get_prime_string (p));
+	h += ",score0,need0,wac_abs,semis_out,semis_abs,conflicted,medium_above_one";
+	h += ",score100,need100,score300,need300,score1000,need1000,best_score,steps,balanced,mpfns\n";
+	return (h);
+}
+
+void search_state::leaf_features (
+	std::ostream &os)
+{
+	small_prime_powers *net = &net_powers[SEARCH_DEPTH];
+	score_and_select s0;
+	int	wac_abs = 0, semis_out = 0, semis_abs = 0;
+	ID	p;
+
+	s0.score_it (net);
+	for (p = SEARCH_DEPTH+1; p < WAC_A_MOLE_LIMIT; p++) wac_abs += abs (net->get (p));
+	for (p = WAC_A_MOLE_LIMIT; p < NUM_SMALL_PRIMES; p++) {
+		int v = net->get (p);
+		if (v) semis_out++, semis_abs += abs (v);
+	}
+	os << search_powers[0];
+	for (p = 1; p <= SEARCH_DEPTH; p++) os << ',' << search_powers[p];
+	os << ',' << -net->get2 ();
+	for (p = 1; p <= SEARCH_DEPTH; p++) os << ',' << net->getPower (p);
+	os << ',' << s0.get_score () << ',' << s0.get_num_needing_work () << ',' << wac_abs << ',' << semis_out << ',' << semis_abs
+	   << ',' << (conflicted ? 1 : 0) << ',' << medium_powers_above_one.size ();
+}
+
 // Output search progress for the current node as the search moves down past it
 void search_state::print_progress ()
 {
@@ -2471,6 +2518,8 @@ void search_state::finish_search ()
 	int	startpow2;
 	search_stats &st = ctx->stats;
 	int	old_winners_value = st.winners;
+	int	ran_wac_a_mole = FALSE;
+	std::ostringstream leaf_line;		// LeafLog features (declared before any goto exit)
 	int	loopy;
 	int	i, pass, semis_changed, result;
 	sigma_chain *sc;
@@ -2529,7 +2578,14 @@ void search_state::finish_search ()
 
 // Call routine that will implement one of our search strategies
 
+	if (ctx->leaf_log) {
+		leaf_features (leaf_line);
+		for (i = 0; i < 6; i++) progress[i] = -1;
+		best_score = 1 << 30;
+		last_step = 0;
+	}
 	result = wac_a_mole (STRATEGY == 2 || STRATEGY == 4, STRATEGY >= 3);
+	ran_wac_a_mole = TRUE;
 
 // Increment loser count in we did not find a set of powers that balanced
 
@@ -2689,6 +2745,11 @@ void search_state::finish_search ()
 		line3.getline (buf, sizeof (buf)); *ctx->out << "diff: " << buf << '\n';
 	}
 exit:
+	if (ran_wac_a_mole && ctx->leaf_log) {
+		*ctx->leaf_log << leaf_line.str ();
+		for (i = 0; i < 6; i++) *ctx->leaf_log << ',' << progress[i];
+		*ctx->leaf_log << ',' << best_score << ',' << last_step << ',' << (result ? 1 : 0) << ',' << st.winners - old_winners_value << '\n';
+	}
 
 // Print out the stats
 
@@ -2739,6 +2800,7 @@ int search_state::wac_a_mole (
 	perturbate_count = PERTURBATE;
 	conflict_count = locked ? 1 : CONFLICT_CHECK_COUNT;
 	for (count = SETTLE_COUNT; ; count--) {
+		if (ctx->leaf_log) note_progress (SETTLE_COUNT - count, score1);
 
 // Every so often check for conflicts in the medium powers.  With locking this creates a new set of locked-in small primes,
 // and prior to doing this we have an opportunity to work on small primes that have been locked for a while.
@@ -3029,6 +3091,7 @@ int __cdecl main (int argc, char *argv[])
 	STATS = IniGetInt (INI_FILE, "Stats", 10000);
 	{ char buf3[20]; IniGetString (INI_FILE, "HeuristicWindow", buf3, sizeof (buf3), "2.0"); HEURISTIC_WINDOW = (float) atof (buf3); }
 	COUNT_LEAVES = IniGetInt (INI_FILE, "CountLeaves", 0);
+	IniGetString (INI_FILE, "LeafLog", LEAF_LOG, sizeof (LEAF_LOG), "");
 	THREADS = IniGetInt (INI_FILE, "Threads", 1);
 	if (THREADS < 1) THREADS = 1;
 	SPLIT_DEPTH = IniGetInt (INI_FILE, "SplitDepth", SPLIT_DEPTH);
@@ -3138,7 +3201,14 @@ int __cdecl main (int argc, char *argv[])
 		chartMpfnDatabase ();
 	} else {
 		int	orig_hyperpower = HYPERPOWER;
+		std::ofstream leaf_log_file;
 		SEARCHING = TRUE;
+		if (LEAF_LOG[0]) {
+			leaf_log_file.open (LEAF_LOG);
+			if (!leaf_log_file) { std::cout << "Cannot open LeafLog file " << LEAF_LOG << '\n'; return (1); }
+			leaf_log_file << leaf_log_header ();
+			main_context.leaf_log = &leaf_log_file;
+		}
 		if (effective)
 			std::cout << "Searching for MPFNs from effective 2^" << pow2 << " to 2^" << pow2end << ".\n" << std::flush;
 		else
@@ -3907,6 +3977,7 @@ struct search_unit {
 	search_state state;		// Positioned at the subtree root, at depth SPLIT_DEPTH
 	std::string preamble;		// Output the main search produced on its way to this subtree
 	std::string output;		// Output of searching the subtree
+	std::string leaf_log;		// Its LeafLog lines
 	search_stats stats;		// Statistics of searching the subtree
 	bool	done = false;
 	search_unit (const search_state &s) : state (s) {}
@@ -3935,7 +4006,9 @@ void search_state::run_subtree (
 	for (i = 1; i <= search_depth; i++) h = mix64 (h ^ (uint64_t) search_powers[i]);
 	context.rs.randoms_index = (unsigned int) (h & 2047);
 	context.rs.randoms255_index = (unsigned int) ((h >> 16) & 2047);
+	std::ostringstream leaf_log;
 	context.out = &out;
+	if (main_context.leaf_log) context.leaf_log = &leaf_log;
 	context.print_stats = FALSE;
 	ctx = &context;
 	thread_out = &out;
@@ -3946,6 +4019,7 @@ void search_state::run_subtree (
 	while (traverse (floor, SEARCH_DEPTH)) finish_search ();
 
 	unit->output = out.str ();
+	unit->leaf_log = leaf_log.str ();
 	unit->stats = context.stats;
 	thread_out = &std::cout;
 	ctx = NULL;
@@ -3998,6 +4072,7 @@ void parallelSearch (
 		}
 		search_unit *u = units[i].get ();
 		*saved_out << u->preamble << u->output << std::flush;
+		if (main_context.leaf_log) *main_context.leaf_log << u->leaf_log;
 		st.winners += u->stats.winners;
 		st.subst_winners += u->stats.subst_winners;
 		st.losers += u->stats.losers;

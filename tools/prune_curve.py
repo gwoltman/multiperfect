@@ -47,6 +47,7 @@ def main():
     ap.add_argument("--scales", default="0.6,0.8,1.0,1.2")
     ap.add_argument("--powers", default="110,150,190,230,270,310,350,390")
     ap.add_argument("--depth", type=int, default=8)
+    ap.add_argument("--window", type=float, default=2.0, help="HeuristicWindow margin (default 2.0)")
     ap.add_argument("--bin", type=Path, default=ROOT / "build" / "Release")
     ap.add_argument("--heuristics-file", type=Path, default=DATA / "heuristics.txt")
     ap.add_argument("--held-out", choices=["even", "odd"], help="count kept MPFNs only among alternate mpfn.srt entries")
@@ -57,11 +58,11 @@ def main():
     powers = [int(x) for x in args.powers.split(",")]
 
     print(f"{'built-in' if not args.heuristics else 'fitted (heuristics.txt)'} tables, depth {args.depth}, "
-          f"leaves summed over 2^{', 2^'.join(map(str, powers))}")
+          f"window {args.window}, leaves summed over 2^{', 2^'.join(map(str, powers))}")
     print(f"  {'scale':>5} {'leaves':>12} {'kept all':>9} {'kept 2^200+':>12}")
     for scale in [float(x) for x in args.scales.split(",")]:
         ini = (f"LastName=Woltman\nStrategy=4\nSearchDepth={args.depth}\nSettleCount=3000\nConflictCheckCount=20\n"
-               f"MinSubst=6\nMaxSubst=11\nLinearPasses=0\nPrint3=0\nRandomSeed=1\n"
+               f"MinSubst=6\nMaxSubst=11\nLinearPasses=0\nPrint3=0\nRandomSeed=1\nHeuristicWindow={args.window}\n"
                + "".join(f"Prune{d + 1}={scale * SHAPE[d]:.4f}\n" for d in range(args.depth))
                + f"DefaultPrune={scale * SHAPE[args.depth - 1]:.4f}\n"
                + ("HeuristicsFile=heuristics.txt\n" if args.heuristics else ""))
