@@ -226,6 +226,20 @@ pass the post-chain test were never tried. Made the +2 a setting, `HeuristicWind
   33.6%; fitted ×1.4 = 35M, 61.0%. The fitted tables' advantage stands.
 * configs/mpfn.ini now sets HeuristicWindow=8. The production test search (2^66..2^67) finds 15 known MPFNs instead
   of 9 with the window at 2.
+
+**Where wac-a-mole time goes** (LeafLog, depth 5, fitted 2.0, window 8, 2^250..2^254, 5.11M runs, 2.70% balanced,
+9 known MPFNs; run in runs/depth5_p2.0_w8_leaflog; `tools/leaf_analysis.py`):
+* Leaves are ~1000x cheaper to produce than a wac-a-mole run, and 97-99% of runs fail after the full 3000 steps.
+* Small 2^k (depth 8, 2^64..66): balanced runs finish in a median of 12 steps, 99.9% within 100.
+* Large 2^k (excluding 2^253, an easy outlier with 46% balanced): balanced runs take a median of 1229 steps; 14.7%
+  finish within 300, 42.3% within 1000. A hard cutoff alone helps little there.
+* Leaf features predict balancing (AUC, lower value = better): sum of |net| of the search primes 0.87, pow2 left 0.84,
+  wac-a-mole imbalance 0.84, initial number needing work 0.80. The MPFN leaves all had low values.
+* Ranking leaves (sum |net search primes| + wac imbalance + pow2_left/4), excluding 2^253: best 10% of each 2^k's leaves
+  hold 27% of the balanced runs in 9.8% of the steps (2.8x per step); best 20%: 44% in 19.8% (2.2x). Ranking across
+  2^k: best 10% hold 44% in 9.7% (4.5x). Early stopping at 1000 steps on the best 10% across 2^k: 6.1x per step.
+* Next: run wac-a-mole best-first (rank each subtree's or 2^k's leaves before running them, with an optional budget),
+  then check on a range with many known MPFNs that MPFNs per hour, not just balanced states, go up.
 * Refit pruning stats from the 5880-entry mpfn.db, including pow2 > 125, and model in terms of more than pow2.
 * Local search upgrades: tabu list / no-revisit hash (your idea 44), restarts, simulated-annealing acceptance instead of fixed first-better-of-3.
 * For large 2^k, hand the near-balanced residual to an exact solver: choose exponent e_p per prime so Σ v_q(σ(p^e_p)) = e_q — a small integer CSP that CP-SAT/ILP can often close where random walk stalls.
