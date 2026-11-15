@@ -56,6 +56,9 @@ CASES = {
     # 3: locked medium).  The production ini uses strategy 4.
     **{f"refind_s{s}": [dict(prog="mpfn", args=["-r"], ini=wide_ini(s), data=MPFN_DATA,
                              golden=f"refind_s{s}.txt.gz")] for s in (1, 2, 3)},
+    # Fitted pruning statistics (data/heuristics.txt) with the production prune multipliers.
+    "refind_fitted": [dict(prog="mpfn", args=["-r"], ini=PRODUCTION_INI + "HeuristicsFile=heuristics.txt\n",
+                           data=MPFN_DATA + ["heuristics.txt"], golden="refind_fitted.txt.gz")],
     # Search depth 6 (the depth normally used; the default is 8).
     "refind_d6": [dict(prog="mpfn", args=["-r"], ini=wide_ini(4) + "SearchDepth=6\n",
                        data=MPFN_DATA, golden="refind_d6.txt.gz")],

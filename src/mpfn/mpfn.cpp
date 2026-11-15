@@ -263,6 +263,7 @@ int	HYPERPOWER_TRIGGER_VAL = 0;
 int	HYPER_SCORING_THRESHOLD = 1;
 int	MAX_WORSE_SCORE = 4;
 int	ONLY_POW3 = 0;
+int	COUNT_LEAVES = 0;		// Only count the search-tree leaves that survive pruning (to measure pruning)
 int	THREADS = 1;			// Threads searching in parallel; 1 is the original sequential search
 int	SPLIT_DEPTH = 5;		// With THREADS > 1, each node at this search depth is a separate unit of work
 
@@ -430,6 +431,44 @@ void init_stdevs ()	// Stdev data from charting 5280 MPFNs and spreadsheeting
 	stdev_interpolate (13, 91.577f, 0.0120091f, MAX_STPOW2, 0.012f);
 }
 
+// Fitted pruning statistics, loaded from the file named by HeuristicsFile (written by tools/heuristic_stats.py --fit).
+// For each search depth and search prime, the mean and standard deviation of (power of the prime still to generate) /
+// (power of 2 still to generate), at increasing values of the power of 2; looked up by linear interpolation.
+#define MAX_FIT_KNOTS	64
+int	FITTED_HEURISTICS = FALSE;
+int	FIT_NUM_KNOTS = 0;
+int	FIT_KNOTS[MAX_FIT_KNOTS];
+float	FIT_MEAN[MAX_SEARCH_DEPTH+1][MAX_SEARCH_DEPTH+1][MAX_FIT_KNOTS];
+float	FIT_SD[MAX_SEARCH_DEPTH+1][MAX_SEARCH_DEPTH+1][MAX_FIT_KNOTS];
+
+// Average and standard deviation of the ratio for search prime p (an ID) at the given search depth and power of 2
+void heuristic_stats (
+	int	depth,
+	int	p,
+	int	pow2,
+	float	*avg,
+	float	*stdev)
+{
+	if (!FITTED_HEURISTICS) {
+		int stpow2 = pow2 < MIN_STPOW2 ? MIN_STPOW2 : pow2 > MAX_STPOW2 ? MAX_STPOW2 : pow2; // Power-of-2 to lookup adjusted std deviations
+		*avg = AVERAGES[p-1];
+		*stdev = STDEVS[stpow2][p-1];
+		return;
+	}
+	int	k;
+	if (pow2 <= FIT_KNOTS[0]) k = 0;
+	else if (pow2 >= FIT_KNOTS[FIT_NUM_KNOTS-1]) k = FIT_NUM_KNOTS-1;
+	else {
+		for (k = 1; pow2 > FIT_KNOTS[k]; k++);
+		float f = (float) (pow2 - FIT_KNOTS[k-1]) / (float) (FIT_KNOTS[k] - FIT_KNOTS[k-1]);
+		*avg = FIT_MEAN[depth][p][k-1] + f * (FIT_MEAN[depth][p][k] - FIT_MEAN[depth][p][k-1]);
+		*stdev = FIT_SD[depth][p][k-1] + f * (FIT_SD[depth][p][k] - FIT_SD[depth][p][k-1]);
+		return;
+	}
+	*avg = FIT_MEAN[depth][p][k];
+	*stdev = FIT_SD[depth][p][k];
+}
+
 //
 // typedefs
 //
@@ -476,6 +515,7 @@ int	NUM_KNOWN_MPFNS = 0;
 //
 
 void readSigmaChainsDatabase ();
+int readHeuristicsFile (const char *);
 void readMpfnDatabase ();
 void verifyMpfnDatabase ();
 void refindMpfnDatabase ();
@@ -2227,7 +2267,7 @@ bool search_state::add_next_search_power (sigma_chain *sc)
 bool search_state::test_heuristics (
 	bool	prepped_for_search)
 {
-	int	pow2, stpow2;
+	int	pow2;
 	ID	p;
 
 // In the last search depth level we offer an option to test the heuristics either before or after prepping for search (does a semi-expensive work_on_queue)
@@ -2241,15 +2281,14 @@ bool search_state::test_heuristics (
 // The prune multiplier usually decreases as we get closer to the desired search depth.
 
 	pow2 = -net_powers[search_depth].get2();			// Number of 2's we need to generate
-	stpow2 = pow2 < MIN_STPOW2 ? MIN_STPOW2 : pow2 > MAX_STPOW2 ? MAX_STPOW2 : pow2; // Power-of-2 to lookup adjusted std deviations
 
 	for (p = 1; p <= search_depth; p++) {
-		float	power, avg, stdev_lo, stdev_hi;
+		float	power, avg, stdev, stdev_lo, stdev_hi;
 
 		power = (float) -net_powers[search_depth].getPower(p);	// Number of p's we need to generate
-		avg = AVERAGES[p-1];
-		stdev_lo = HSEARCH_LO[search_depth-1] * STDEVS[stpow2][p-1];	// Prune_multiplier_low * std deviation
-		stdev_hi = HSEARCH_HI[search_depth-1] * STDEVS[stpow2][p-1];	// Prune_multiplier_hi * std deviation
+		heuristic_stats (search_depth, p, pow2, &avg, &stdev);
+		stdev_lo = HSEARCH_LO[search_depth-1] * stdev;		// Prune_multiplier_low * std deviation
+		stdev_hi = HSEARCH_HI[search_depth-1] * stdev;		// Prune_multiplier_hi * std deviation
 		if (power < (float) pow2 * (avg - stdev_lo) || power > (float) pow2 * (avg + stdev_hi)) return (FALSE);
 	}
 	return (TRUE);
@@ -2258,16 +2297,15 @@ bool search_state::test_heuristics (
 // Return reasonable guess as to smallest power that might pass heuristics check
 int search_state::min_heuristic_power ()
 {
-	int	pow2, stpow2, min_power;
+	int	pow2, min_power;
 	ID	p;
-	float	avg, stdev_lo;
+	float	avg, stdev, stdev_lo;
 
 	pow2 = -net_powers[search_depth-1].get2();			// Number of 2's we need to generate
-	stpow2 = pow2 < MIN_STPOW2 ? MIN_STPOW2 : pow2 > MAX_STPOW2 ? MAX_STPOW2 : pow2; // Power-of-2 to lookup adjusted std deviations
 
 	p = search_depth;
-	avg = AVERAGES[p-1];
-	stdev_lo = (HSEARCH_LO[search_depth-1] + 2.0f) * STDEVS[stpow2][p-1];	// (Prune_multiplier_low + 2) * std deviation
+	heuristic_stats (search_depth, p, pow2, &avg, &stdev);
+	stdev_lo = (HSEARCH_LO[search_depth-1] + 2.0f) * stdev;	// (Prune_multiplier_low + 2) * std deviation
 	// Mininum power is fewest number of p's we expect to generate plus the number of p's we already have
 	min_power = (int) ((float) pow2 * (avg - stdev_lo)) + net_powers[search_depth-1].getPower(p);
 	if (min_power < 0) min_power = 0;
@@ -2277,16 +2315,15 @@ int search_state::min_heuristic_power ()
 
 // Return reasonable guess as to largest power that might pass heuristics check
 int search_state::max_heuristic_power () {
-	int	pow2, stpow2, max_power;
+	int	pow2, max_power;
 	ID	p;
-	float	avg, stdev_hi;
+	float	avg, stdev, stdev_hi;
 
 	pow2 = -net_powers[search_depth-1].get2();			// Number of 2's we need to generate
-	stpow2 = pow2 < MIN_STPOW2 ? MIN_STPOW2 : pow2 > MAX_STPOW2 ? MAX_STPOW2 : pow2; // Power-of-2 to lookup adjusted std deviations
 
 	p = search_depth;
-	avg = AVERAGES[p-1];
-	stdev_hi = (HSEARCH_HI[search_depth-1] + 2.0f) * STDEVS[stpow2][p-1];	// (Prune_multiplier_hi + 2) * std deviation
+	heuristic_stats (search_depth, p, pow2, &avg, &stdev);
+	stdev_hi = (HSEARCH_HI[search_depth-1] + 2.0f) * stdev;	// (Prune_multiplier_hi + 2) * std deviation
 	// Maxinum power is maximum number of p's we expect to generate minus the number of p's we already have
 	max_power = (int) ((float) pow2 * (avg + stdev_hi)) - net_powers[search_depth-1].getPower(p);
 	return (max_power);
@@ -2296,26 +2333,25 @@ int search_state::max_heuristic_power () {
 
 void search_state::output_prune_reason ()
 {
-	int	pow2, stpow2;
+	int	pow2;
 	ID	p;
 
 // We accept for testing powers between pow2 * (average +/- prune_multiplier * stdev)
 // The prune multiplier usually decreases as we get closer to the desired search depth.
 
 	pow2 = -net_powers[search_depth].get2();			// Number of 2's we need to generate
-	stpow2 = pow2 < MIN_STPOW2 ? MIN_STPOW2 : pow2 > MAX_STPOW2 ? MAX_STPOW2 : pow2; // Power-of-2 to lookup adjusted std deviations
 
 	for (p = 1; p <= search_depth; p++) {
-		float	power, avg, stdev_lo, stdev_hi;
+		float	power, avg, stdev, stdev_lo, stdev_hi;
 
 		power = (float) -net_powers[search_depth].getPower(p);	// Number of p's we need to generate
-		avg = AVERAGES[p-1];
-		stdev_lo = HSEARCH_LO[search_depth-1] * STDEVS[stpow2][p-1];	// Prune_multiplier_low * std deviation
-		stdev_hi = HSEARCH_HI[search_depth-1] * STDEVS[stpow2][p-1];	// Prune_multiplier_hi * std deviation
+		heuristic_stats (search_depth, p, pow2, &avg, &stdev);
+		stdev_lo = HSEARCH_LO[search_depth-1] * stdev;		// Prune_multiplier_low * std deviation
+		stdev_hi = HSEARCH_HI[search_depth-1] * stdev;		// Prune_multiplier_hi * std deviation
 		if (power < (float) pow2 * (avg - stdev_lo) || power > (float) pow2 * (avg + stdev_hi)) {
 			*ctx->out << "Pruned prime " << prime_database.get_prime_string(p) << ".  Power2 is " << pow2 << ", power to generate is " << (int) power
 				  << ".  Valid range is " << (float) pow2 * (avg - stdev_lo) << " to " << (float) pow2 * (avg + stdev_hi) << '\n';
-			*ctx->out << "Average is " << avg << ", stdev is " << STDEVS[stpow2][p-1] << ", stdevs from average is " << (power / (float) pow2 - avg) / STDEVS[stpow2][p-1] << '\n';
+			*ctx->out << "Average is " << avg << ", stdev is " << stdev << ", stdevs from average is " << (power / (float) pow2 - avg) / stdev << '\n';
 		}
 	}
 }
@@ -2399,7 +2435,7 @@ bool search_state::traverse (
 		// Check for an early prune
 		if (!test_heuristics (FALSE)) { move_down = FALSE; continue; }
 		// At the last search level, prepare for a search which fixes medium power conflicts before testing heuristics
-		if (search_depth == SEARCH_DEPTH) prep_for_search ();
+		if (search_depth == SEARCH_DEPTH && !COUNT_LEAVES) prep_for_search ();
 		// Check for an early prune
 		if (!test_heuristics (TRUE)) { move_down = FALSE; continue; }
 
@@ -2982,6 +3018,7 @@ int __cdecl main (int argc, char *argv[])
 	HYPERPOWER_TRIGGER_VAL = IniGetInt (INI_FILE, "HyperpowerTrigger", 0);
 	RANDOM_SEED = IniGetInt (INI_FILE, "RandomSeed", 0);
 	STATS = IniGetInt (INI_FILE, "Stats", 10000);
+	COUNT_LEAVES = IniGetInt (INI_FILE, "CountLeaves", 0);
 	THREADS = IniGetInt (INI_FILE, "Threads", 1);
 	if (THREADS < 1) THREADS = 1;
 	SPLIT_DEPTH = IniGetInt (INI_FILE, "SplitDepth", SPLIT_DEPTH);
@@ -3013,6 +3050,17 @@ int __cdecl main (int argc, char *argv[])
 
 	std::cout << "Processing the sigma chains database.\n" << std::flush;
 	readSigmaChainsDatabase ();
+
+// Read fitted pruning statistics if requested
+
+	{
+		char	heuristics_file[260];
+		IniGetString (INI_FILE, "HeuristicsFile", heuristics_file, sizeof (heuristics_file), "");
+		if (heuristics_file[0]) {
+			if (!readHeuristicsFile (heuristics_file)) return (1);
+			std::cout << "Pruning statistics from " << heuristics_file << ".\n";
+		}
+	}
 
 // Read the substitution database.
 
@@ -3121,6 +3169,50 @@ int __cdecl main (int argc, char *argv[])
 		}
 	}
 	return (0);
+}
+
+// readHeuristicsFile
+//
+// Read fitted pruning statistics (see heuristic_stats).  Lines are "depth prime pow2 mean sd"; every (depth, prime) must
+// list the same pow2 values.  Returns FALSE on error.
+
+int readHeuristicsFile (
+	const char *filename)
+{
+	std::ifstream f (filename);
+	char	line[256];
+	int	rows[MAX_SEARCH_DEPTH+1][MAX_SEARCH_DEPTH+1] = {{0}};
+
+	if (!f) { std::cout << "Cannot open heuristics file " << filename << '\n'; return (FALSE); }
+	while (f.getline (line, sizeof (line))) {
+		int	depth, prime, pow2;
+		float	mean, sd;
+		if (line[0] == '#' || line[0] == 0) continue;
+		if (sscanf (line, "%d %d %d %f %f", &depth, &prime, &pow2, &mean, &sd) != 5) {
+			std::cout << "Bad line in " << filename << ": " << line << '\n';
+			return (FALSE);
+		}
+		ID p = prime_database.lookup (prime);
+		if (depth < 1 || depth > MAX_SEARCH_DEPTH || p < 1 || p > depth) continue;
+		int k = rows[depth][p]++;
+		if (k >= MAX_FIT_KNOTS) { std::cout << "Too many rows for depth " << depth << " prime " << prime << '\n'; return (FALSE); }
+		if (depth == 1) FIT_KNOTS[k] = pow2, FIT_NUM_KNOTS = k + 1;
+		else if (k >= FIT_NUM_KNOTS || FIT_KNOTS[k] != pow2) {
+			std::cout << "Depth " << depth << " prime " << prime << " does not use the same pow2 values as depth 1\n";
+			return (FALSE);
+		}
+		FIT_MEAN[depth][p][k] = mean;
+		FIT_SD[depth][p][k] = sd;
+	}
+	for (int depth = 1; depth <= SEARCH_DEPTH; depth++)
+		for (ID p = 1; p <= depth; p++)
+			if (rows[depth][p] != FIT_NUM_KNOTS) {
+				std::cout << "Heuristics file has no complete table for depth " << depth << " prime "
+					  << prime_database.get_prime_string (p) << '\n';
+				return (FALSE);
+			}
+	FITTED_HEURISTICS = TRUE;
+	return (TRUE);
 }
 
 // readSigmaChainsDatabase
@@ -3758,6 +3850,12 @@ void searchForMpfn (int two_power)
 
 // Finish the search process by seeing if this results in a mpfn
 
+	if (COUNT_LEAVES) {
+		long long leaves = 0;
+		while (ss.traverse ()) leaves++;
+		std::cout << "Leaves of 2^" << two_power << ": " << leaves << '\n' << std::flush;
+		return;
+	}
 	if (THREADS > 1) {
 		parallelSearch (ss, two_power);
 		return;

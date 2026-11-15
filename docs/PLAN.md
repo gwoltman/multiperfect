@@ -194,10 +194,21 @@ Findings (Nov 2026, 5880 known MPFNs, 8 seeds):
   balance but the search primes (3..23) do not — the gain has to come from reaching balance in fewer steps or from
   steering the search primes, not from searching longer.
 
-Next steps:
-* Pruning refit: a leaf-count mode (traverse only) to measure tree size, then tables fitted from mpfn.db
-  (mean and sd per prime as a function of pow2, no clamp at 125, possibly per depth), compared at equal tree size
-  by how many known MPFNs survive pruning.
+Pruning refit (done; opt-in with `HeuristicsFile=heuristics.txt`, the built-in tables are still the default):
+* `CountLeaves=1` counts the search-tree leaves that survive pruning (no wac-a-mole) — the cost of a pruning setup.
+* `tools/heuristic_stats.py --fit data/heuristics.txt` fits, for every (depth, search prime), the mean and sd of the
+  ratio at 27 values of the remaining pow2 (Gaussian kernel in ln pow2, width 0.2; sparse ends extrapolated with sd
+  ∝ 1/√pow2). The ratio's mean drifts with depth and pow2 and its sd keeps shrinking, so one table per prime cannot fit.
+  Fitted tables give z ≈ 0 / 1 in every band (in-sample). ctest `data_heuristics` keeps the file in sync with mpfn.db.
+* `tools/prune_curve.py` compares setups: production prune shape (4.4 3.8 3.7 3.6 1.6 1.2 1.1 1.0) × scale; leaves
+  summed over 2^110, 2^150, …, 2^390; kept = known MPFNs not pruned. Cross-validated: fitted on the even entries of
+  mpfn.srt, kept counted on the odd entries.
+  - depth 8: built-in ×1.0 = 8.06M leaves, keeps 7.6% (2^200+: 10.1%); fitted ×1.4 = 6.19M leaves, keeps 28.5%
+    (27.2%); fitted ×1.2 = 0.91M leaves, still keeps 13.9%.
+  - depth 6: built-in ×1.0 = 11.7M leaves, keeps 33.6% (42.9%); fitted ×1.4 = 6.3M, 61.0% (60.5%); ×1.6 = 17.5M, 75.7%.
+  - So at equal cost the fitted tables keep ~3.7× (depth 8) / ~2× (depth 6) as many known MPFNs.
+* Caveat: the known MPFNs were mostly found with the old pruning, so regions the old bands excluded are under-
+  represented in the data; the fitted tables concentrate the search where known MPFNs are.
 * Refit pruning stats from the 5880-entry mpfn.db, including pow2 > 125, and model in terms of more than pow2.
 * Local search upgrades: tabu list / no-revisit hash (your idea 44), restarts, simulated-annealing acceptance instead of fixed first-better-of-3.
 * For large 2^k, hand the near-balanced residual to an exact solver: choose exponent e_p per prime so Σ v_q(σ(p^e_p)) = e_q — a small integer CSP that CP-SAT/ILP can often close where random walk stalls.

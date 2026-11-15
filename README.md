@@ -50,6 +50,14 @@ mpfn -r           # try to re-find every known MPFN (measures search quality)
 small primes and their bit layout are still compile-time constants in
 `src/mpfn/mpfn.cpp`.
 
+`HeuristicsFile=heuristics.txt` (copy `data/heuristics.txt`) replaces the
+built-in pruning tables with ones fitted from all known MPFNs, per search depth
+and prime and without the old cap at 2^125. They are calibrated differently, so
+the `PruneN` multipliers need rescaling: about 1.4× the current values give the
+same search-tree size at depth 8 and keep roughly 3.7× as many known MPFNs
+(about 2× at depth 6). See docs/PLAN.md. `CountLeaves=1` only counts the leaves
+of the search tree that survive pruning, to measure a pruning setup.
+
 `Threads=N` in `mpfn.ini` runs the search on N worker threads (default 1, the
 original sequential search). Each node of the search tree at depth `SplitDepth`
 (default 5, capped below `SearchDepth`) is a separate unit of work with its own
@@ -68,6 +76,7 @@ than one thread. `Threads` affects searches only, not `-v` or `-r`.
 | `data/subst.db` | Substitutions that convert near-misses into MPFNs. |
 | `data/mpfn.db` | Known MPFNs (2022, 5880 entries), the master list; add new MPFNs here. |
 | `data/mpfn.srt` | `mpfn.db` sorted by `tools/sort_mpfn.py` (by power of 2, then 3, …), read by `mpfn`. |
+| `data/heuristics.txt` | Pruning statistics fitted from `mpfn.db` by `tools/heuristic_stats.py --fit` (optional, `HeuristicsFile=`). |
 
 `tools/verify_mpfn.py` checks every known MPFN with exact arithmetic, without
 using the chain database. `tools/check_chains.py` verifies the arithmetic of
