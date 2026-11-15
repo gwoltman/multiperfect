@@ -28,8 +28,12 @@ EXE = ".exe" if os.name == "nt" else ""
 
 SEED = "RandomSeed=12345\n"
 PRODUCTION_INI = (ROOT / "configs" / "mpfn.ini").read_text() + SEED
-WIDE_INI = ("LastName=Woltman\nStrategy=4\nDefaultPrune=6.0\n"
+def wide_ini(strategy):
+    return (f"LastName=Woltman\nStrategy={strategy}\nDefaultPrune=6.0\n"
             "SettleCount=3000\nConflictCheckCount=20\n" + SEED)
+
+
+WIDE_INI = wide_ini(4)
 # Large 2^k, where wac-a-mole and medium-prime conflicts dominate.  The power of 3
 # is fixed and pruning is tight so the whole tree takes seconds.
 HIGH_INI = ("LastName=Woltman\nStrategy=4\nDefaultPrune=0.95\nSettleCount=3000\n"
@@ -48,6 +52,10 @@ CASES = {
     # Re-find with pruning nearly disabled, so wac-a-mole runs on almost every entry.
     "refind_wide": [dict(prog="mpfn", args=["-r"], ini=WIDE_INI, data=MPFN_DATA,
                          golden="refind_wide.txt.gz")],
+    # The same with the other wac-a-mole strategies (1: plain, 2: first-better-of,
+    # 3: locked medium).  The production ini uses strategy 4.
+    **{f"refind_s{s}": [dict(prog="mpfn", args=["-r"], ini=wide_ini(s), data=MPFN_DATA,
+                             golden=f"refind_s{s}.txt.gz")] for s in (1, 2, 3)},
     # A complete small search (2^61..2^70) that finds two MPFNs.
     "search": [dict(prog="mpfn", args=["61", "70"], ini=PRODUCTION_INI + "Stats=500\n",
                     data=MPFN_DATA, golden="search.txt.gz")],
