@@ -430,6 +430,7 @@ typedef uint16_t ID;
 //
 
 thread_local int quiet_sigma_chain_failure = 0;
+thread_local std::ostream *thread_out = &std::cout;	// Output of the search running on this thread
 short	KNOWN_MPFNS[8000][20];
 int	NUM_KNOWN_MPFNS = 0;
 
@@ -540,6 +541,8 @@ struct search_context {
 	int	start_pow3 = 0;			// Power of 3 to resume an interrupted search at (used once, then cleared)
 	char	refind_mpfn[8192] = {0};	// The known MPFN being refound (refind mode)
 	int	refind_multiplier = 0;		// Its multiplier, or 0 when not refinding
+	std::ostream *out = &std::cout;		// Where this search's output goes
+	bool	print_stats = true;		// Print a stats line every STATS calls of finish_search
 };
 
 search_context main_context;
@@ -1210,8 +1213,11 @@ public:
 	void make_powers_map (std::map<ID,int> &Powers);
 
 	// Traverse the search tree positioning us on the next item to either prune or work on
-	// Returns true for success, false for end of search tree
-	bool traverse ();
+	// Returns true for success, false for end of search tree.  A subtree can be traversed: the search powers at
+	// depths <= floor are never changed, and nodes at leaf_depth are returned (only leaf_depth == SEARCH_DEPTH
+	// prepares the node for finish_search).
+	bool traverse (int floor = 0, int leaf_depth = SEARCH_DEPTH);
+	void print_progress ();
 
 	// Test the heuristics.  TRUE means we should test this candidate.
 	bool test_heuristics (bool prepped_for_search = FALSE);
@@ -1255,10 +1261,10 @@ public:
 		if (++net_stats[0][0].min % 10000 != 0) return;
 		for (i = 0; i < 3; i++) {
 			for (p = SEARCH_DEPTH+1; p < NUM_SMALL_PRIMES; p++) {
-				if (p == SEARCH_DEPTH+1) std::cout << "Set" << i << ": "; else std::cout << ',';
-				std::cout << prime_database.get_prime_string (p) << ':' << net_stats[i][p].min << '+' << net_stats[i][p].max;
+				if (p == SEARCH_DEPTH+1) *ctx->out << "Set" << i << ": "; else *ctx->out << ',';
+				*ctx->out << prime_database.get_prime_string (p) << ':' << net_stats[i][p].min << '+' << net_stats[i][p].max;
 			}
-			std::cout << '\n' << std::flush;
+			*ctx->out << '\n' << std::flush;
 		}
 	}
 #else
@@ -1311,7 +1317,7 @@ static thread_local int last_pow = 0;
 	if (p == last_p && pow <= last_pow) return;
 	last_p = p;
 	last_pow = pow;
-	std::cout << "Sigma chain not found: " << prime_database.get_prime_string (p) << '^' << pow << '\n' << std::flush;
+	*thread_out << "Sigma chain not found: " << prime_database.get_prime_string (p) << '^' << pow << '\n' << std::flush;
 }
 
 // Is a number prime
@@ -1913,21 +1919,25 @@ int search_state::isNewMPFN ()
 
 void search_state::winner ()
 {
-	std::cout << "\n\n";
-	if (NUM_KNOWN_MPFNS && isNewMPFN ()) std::cout << "Possible new ";
-	std::cout << "MPFN:\n";
-	std::cout << net_powers[SEARCH_DEPTH].multiplier();
+	*ctx->out << "\n\n";
+	if (NUM_KNOWN_MPFNS && isNewMPFN ()) *ctx->out << "Possible new ";
+	*ctx->out << "MPFN:\n";
+	*ctx->out << net_powers[SEARCH_DEPTH].multiplier();
 	if (SEARCHING) {
-		struct tm *loc;
+		struct tm loc;
 		time_t long_time;
 		char	buf[20];
 		time (&long_time);
-		loc = localtime (&long_time);
-		sprintf (buf, "|%d-%02d-%02d|", loc->tm_year+1900, loc->tm_mon+1, loc->tm_mday);
-		std::cout << buf << DISCOVERER;
-		if (strcmp (DISCOVERER, "Woltman") != 0) std::cout << "&Woltman";
+#ifdef _WIN32
+		localtime_s (&loc, &long_time);
+#else
+		localtime_r (&long_time, &loc);
+#endif
+		sprintf (buf, "|%d-%02d-%02d|", loc.tm_year+1900, loc.tm_mon+1, loc.tm_mday);
+		*ctx->out << buf << DISCOVERER;
+		if (strcmp (DISCOVERER, "Woltman") != 0) *ctx->out << "&Woltman";
 	}
-	std::cout << '|' << *this << "\n\n" << std::flush;
+	*ctx->out << '|' << *this << "\n\n" << std::flush;
 	ctx->stats.winners++;
 }
 
@@ -1957,7 +1967,7 @@ void search_state::apply_subst (
 		int i = sub->x[j].prime;
 
 		if (print)
-			std::cout << "Replacing " << prime_database.get_prime_string (i) << '^' << (int) sub->x[j].powers[direction]
+			*ctx->out << "Replacing " << prime_database.get_prime_string (i) << '^' << (int) sub->x[j].powers[direction]
 				  << " with " << prime_database.get_prime_string (i) << '^' << (int) sub->x[j].powers[!direction] << '\n';
 
 		if (i < NUM_SMALL_PRIMES) {
@@ -2038,7 +2048,7 @@ void inline search_state::find_subst (
 		make_powers_map (Powers);
 		for (j = 0; ; j++) {
 			if ((unsigned char) j == sub->num_powers) {
-				std::cout << "Pre-substitution\n" << *this << '\n';
+				*ctx->out << "Pre-substitution\n" << *this << '\n';
 				apply_subst (sub, direction, 1);
 				if (net_powers[SEARCH_DEPTH].isMPFN ()) {
 					winner ();
@@ -2243,9 +2253,9 @@ void search_state::output_prune_reason ()
 		stdev_lo = HSEARCH_LO[search_depth-1] * STDEVS[stpow2][p-1];	// Prune_multiplier_low * std deviation
 		stdev_hi = HSEARCH_HI[search_depth-1] * STDEVS[stpow2][p-1];	// Prune_multiplier_hi * std deviation
 		if (power < (float) pow2 * (avg - stdev_lo) || power > (float) pow2 * (avg + stdev_hi)) {
-			std::cout << "Pruned prime " << prime_database.get_prime_string(p) << ".  Power2 is " << pow2 << ", power to generate is " << (int) power
+			*ctx->out << "Pruned prime " << prime_database.get_prime_string(p) << ".  Power2 is " << pow2 << ", power to generate is " << (int) power
 				  << ".  Valid range is " << (float) pow2 * (avg - stdev_lo) << " to " << (float) pow2 * (avg + stdev_hi) << '\n';
-			std::cout << "Average is " << avg << ", stdev is " << STDEVS[stpow2][p-1] << ", stdevs from average is " << (power / (float) pow2 - avg) / STDEVS[stpow2][p-1] << '\n';
+			*ctx->out << "Average is " << avg << ", stdev is " << STDEVS[stpow2][p-1] << ", stdevs from average is " << (power / (float) pow2 - avg) / STDEVS[stpow2][p-1] << '\n';
 		}
 	}
 }
@@ -2276,14 +2286,25 @@ void search_state::validate ()
 		assert (compare.get(p) == net_powers[SEARCH_DEPTH].get(p));
 }
 
+// Output search progress for the current node as the search moves down past it
+void search_state::print_progress ()
+{
+	int	power = search_powers[search_depth];
+	if (search_depth == 1 && PRINT3) *ctx->out << "3^" << power << '\n' << std::flush;
+	if (search_depth == 2 && PRINT5) *ctx->out << "  5^" << power << '\n' << std::flush;
+	if (search_depth == 3 && PRINT7) *ctx->out << "    7^" << power << '\n' << std::flush;
+}
+
 // Traverse the search tree positioning us on the next item to either prune or work on
-bool search_state::traverse ()
+bool search_state::traverse (
+	int	floor,
+	int	leaf_depth)
 {
 	sigma_chain *sc;
 	int	move_down;
 
-	// On first call search_depth will be zero, move down the tree
-	move_down = (search_depth < SEARCH_DEPTH);
+	// On first call search_depth will be floor, move down the tree
+	move_down = (search_depth < leaf_depth);
 
 	// Loop until we reach a bottom level node for the caller to examine
 	for ( ; ; ) {
@@ -2306,7 +2327,7 @@ bool search_state::traverse ()
 				if (power <= max_heuristic_power () && power <= prime_database.get_sigma_chain_count (search_depth)) break;
 				// Move up the tree (then across the tree)
 				search_depth--;
-				if (search_depth == 0) return (FALSE);
+				if (search_depth == floor) return (FALSE);
 			}
 		}
 
@@ -2328,11 +2349,10 @@ bool search_state::traverse ()
 			net_stats_dump ();
 			break;
 		}
+		if (search_depth == leaf_depth) break;
 
 		// Output search progress
-		if (search_depth == 1 && PRINT3) std::cout << "3^" << power << '\n' << std::flush;
-		if (search_depth == 2 && PRINT5) std::cout << "  5^" << power << '\n' << std::flush;
-		if (search_depth == 3 && PRINT7) std::cout << "    7^" << power << '\n' << std::flush;
+		print_progress ();
 
 		// Use this sigma chain, move down the tree
 		move_down = TRUE;
@@ -2379,7 +2399,7 @@ void search_state::finish_search ()
 			if (pass == 0) more_power += LINEAR_HYPERPOWER;
 			if (more_power == 0) continue;
 			power = small_powers[p];
-//std::cout << prime_database.get_prime_string (p) << " from " << power << " to " << power+more_power << '\n';
+//*ctx->out << prime_database.get_prime_string (p) << " from " << power << " to " << power+more_power << '\n';
 			if (power) {
 				sc = sigma_chain_database.get_sigma_chain (p, power);
 				net_powers[SEARCH_DEPTH].sub (sc->get_small_powers ());
@@ -2481,7 +2501,7 @@ void search_state::finish_search ()
 	}
 
 	if (ctx->refind_multiplier && old_winners_value == st.winners) {
-		std::cout << "\n\nNON-WINNER:\n" << *this << '\n' << std::flush;
+		*ctx->out << "\n\nNON-WINNER:\n" << *this << '\n' << std::flush;
 
 		// Parse the MPFN we were trying to find
 		std::map<ID,short,primeDBclasscomp> mpfn_powers;
@@ -2559,19 +2579,19 @@ void search_state::finish_search ()
 
 		// Output the new subst
 		char buf[5000];
-		if (line1_less_than_line2) line1.getline (buf, sizeof (buf)); else line2.getline (buf, sizeof (buf)); std::cout << "Subst: " << buf << '\n';
-		if (line1_less_than_line2) line2.getline (buf, sizeof (buf)); else line1.getline (buf, sizeof (buf)); std::cout << "equal: " << buf << '\n';
-		line3.getline (buf, sizeof (buf)); std::cout << "diff: " << buf << '\n';
+		if (line1_less_than_line2) line1.getline (buf, sizeof (buf)); else line2.getline (buf, sizeof (buf)); *ctx->out << "Subst: " << buf << '\n';
+		if (line1_less_than_line2) line2.getline (buf, sizeof (buf)); else line1.getline (buf, sizeof (buf)); *ctx->out << "equal: " << buf << '\n';
+		line3.getline (buf, sizeof (buf)); *ctx->out << "diff: " << buf << '\n';
 	}
 exit:
 
 // Print out the stats
 
-	if (++st.statscount == STATS && STATS != 0) {
-		std::cout << "Good: " << st.loop_free << " / " << st.good;
-		if (SEARCH_LOOPS && st.badin > 0) std::cout << ", delooped: " << st.delooped << " / " << st.badin;
-		std::cout << ", big conflicts: " << st.woq_did_work << " / " << st.woq_calls;
-		std::cout << ", avgpow2 = " << ((unsigned long) (-st.pow2 / STATS * 100.0)) / 100.0 << '\n' << std::flush;
+	if (++st.statscount == STATS && STATS != 0 && ctx->print_stats) {
+		*ctx->out << "Good: " << st.loop_free << " / " << st.good;
+		if (SEARCH_LOOPS && st.badin > 0) *ctx->out << ", delooped: " << st.delooped << " / " << st.badin;
+		*ctx->out << ", big conflicts: " << st.woq_did_work << " / " << st.woq_calls;
+		*ctx->out << ", avgpow2 = " << ((unsigned long) (-st.pow2 / STATS * 100.0)) / 100.0 << '\n' << std::flush;
 		st.statscount = 0;
 		st.good = 0;
 		st.loop_free = 0;
