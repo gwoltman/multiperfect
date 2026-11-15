@@ -79,6 +79,10 @@ CASES = {
                                  data=MPFN_DATA, golden="search_par.txt.gz")] for t in (2, 7)},
     **{f"search_high_par_t{t}": [dict(prog="mpfn", args=["373", "373"], ini=HIGH_INI + f"Threads={t}\n",
                                       data=MPFN_DATA, golden="search_high_par.txt.gz")] for t in (3, 16)},
+    # Best-first: the best half of each 2^k's leaves in rank order; must not depend on the thread count either.
+    **{f"search_bf_t{t}": [dict(prog="mpfn", args=["66", "67"],
+                                ini=PRODUCTION_INI + f"Stats=500\nThreads={t}\nBestFirst=1\nBestFirstFraction=0.5\n",
+                                data=MPFN_DATA, golden="search_bf.txt.gz")] for t in (2, 7)},
     # Sigma chain builder.  data/chains168.db must be exactly what it produces.
     "chainbuild": [
         dict(prog="massage", args=[], data=["chains"], stdout="chains.tmp",

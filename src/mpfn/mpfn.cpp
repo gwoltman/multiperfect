@@ -135,6 +135,7 @@
 #include <iostream>
 #include <map>
 #include <iterator>
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <memory>
@@ -266,6 +267,8 @@ int	MAX_WORSE_SCORE = 4;
 int	ONLY_POW3 = 0;
 float	HEURISTIC_WINDOW = 2.0f;	// Extra std deviations beyond PruneN when choosing which powers of the next search prime to try.
 				// They are tried before their sigma chain is added, so the chain can move a power into or out of range.
+int	BEST_FIRST = 0;			// Collect each 2^k's leaves, rank them, and run wac-a-mole on the most promising first
+float	BEST_FIRST_FRACTION = 1.0f;	// ... running only this fraction of them (the best ranked)
 char	LEAF_LOG[260] = {0};		// If set, write one CSV line per wac-a-mole run to this file
 int	COUNT_LEAVES = 0;		// Only count the search-tree leaves that survive pruning (to measure pruning)
 int	THREADS = 1;			// Threads searching in parallel; 1 is the original sequential search
@@ -529,6 +532,7 @@ void searchForMpfn (int);
 class search_state;
 struct search_unit;
 void parallelSearch (search_state &, int);
+void bestFirstSearch (search_state &, int);
 struct search_stats;
 void printSearchSummary (const std::string &, const search_stats &, const search_stats &);
 void sigma_chain_failure (int, int);
@@ -609,6 +613,12 @@ struct search_context {
 };
 
 search_context main_context;
+
+// A leaf of the search tree saved for best-first search: its search powers and how promising it looks (lower is better)
+struct ranked_leaf {
+	int	powers[MAX_SEARCH_DEPTH+1];
+	float	rank;
+};
 void init_randoms () {
 	unsigned char semismall[NUM_SMALL_PRIMES];
 	int	i, j, k;
@@ -1284,6 +1294,11 @@ public:
 
 	// Search the subtree below this node with a fresh context, saving the results in unit (see parallelSearch)
 	void run_subtree (search_unit *unit, int two_power);
+
+	// Best-first search (see bestFirstSearch)
+	float leaf_rank ();
+	void collect_leaves (int floor, std::vector<ranked_leaf> &leaves);
+	void rebuild_leaf (const ranked_leaf &leaf);
 
 	// LeafLog: features of the leaf before wac-a-mole, and the score at checkpoints during it
 	void leaf_features (std::ostream &os);
@@ -3092,6 +3107,8 @@ int __cdecl main (int argc, char *argv[])
 	{ char buf3[20]; IniGetString (INI_FILE, "HeuristicWindow", buf3, sizeof (buf3), "2.0"); HEURISTIC_WINDOW = (float) atof (buf3); }
 	COUNT_LEAVES = IniGetInt (INI_FILE, "CountLeaves", 0);
 	IniGetString (INI_FILE, "LeafLog", LEAF_LOG, sizeof (LEAF_LOG), "");
+	BEST_FIRST = IniGetInt (INI_FILE, "BestFirst", 0);
+	{ char buf4[20]; IniGetString (INI_FILE, "BestFirstFraction", buf4, sizeof (buf4), "1.0"); BEST_FIRST_FRACTION = (float) atof (buf4); }
 	THREADS = IniGetInt (INI_FILE, "Threads", 1);
 	if (THREADS < 1) THREADS = 1;
 	SPLIT_DEPTH = IniGetInt (INI_FILE, "SplitDepth", SPLIT_DEPTH);
@@ -3170,6 +3187,7 @@ int __cdecl main (int argc, char *argv[])
 		std::cout << "Num small primes is " << NUM_SMALL_PRIMES << ".\n";
 		std::cout << "Num wac-a-mole primes is " << WAC_A_MOLE_LIMIT << ".\n";
 		if (THREADS > 1) std::cout << "Using " << THREADS << " threads, splitting the search tree at depth " << SPLIT_DEPTH << ".\n";
+		if (BEST_FIRST) std::cout << "Best-first: running the best " << 100.0 * BEST_FIRST_FRACTION << "% of each power of 2's leaves.\n";
 		if (HYPERPOWER) {
 			std::cout << "Hyperpower is " << HYPERPOWER << '^';
 			if (HYPERPOWER_VAL) std::cout << HYPERPOWER_VAL;
@@ -3962,6 +3980,10 @@ void searchForMpfn (int two_power)
 		std::cout << "Leaves of 2^" << two_power << ": " << leaves << '\n' << std::flush;
 		return;
 	}
+	if (BEST_FIRST) {
+		bestFirstSearch (ss, two_power);
+		return;
+	}
 	if (THREADS > 1) {
 		parallelSearch (ss, two_power);
 		return;
@@ -3992,20 +4014,58 @@ static uint64_t mix64 (uint64_t x)
 	return (x ^ (x >> 31));
 }
 
+// Start a random stream at a position chosen by a place in the search tree: 2^k and the search powers down to depth
+void seed_stream (
+	random_stream &rs,
+	int	two_power,
+	const int *powers,
+	int	depth)
+{
+	uint64_t h = mix64 (RANDOM_SEED ^ ((uint64_t) two_power << 32));
+	for (int i = 1; i <= depth; i++) h = mix64 (h ^ (uint64_t) powers[i]);
+	rs.randoms_index = (unsigned int) (h & 2047);
+	rs.randoms255_index = (unsigned int) ((h >> 16) & 2047);
+}
+
+// Add one unit's statistics to the search totals, printing the usual stats line every STATS calls of finish_search
+void commit_stats (
+	search_stats &st,
+	const search_stats &u,
+	std::ostream &out)
+{
+	st.winners += u.winners;
+	st.subst_winners += u.subst_winners;
+	st.losers += u.losers;
+	st.total_good += u.total_good;
+	st.runs += u.runs;
+	st.balanced += u.balanced;
+	st.statscount += u.statscount;
+	st.good += u.good;
+	st.loop_free += u.loop_free;
+	st.pow2 += u.pow2;
+	st.badin += u.badin;
+	st.delooped += u.delooped;
+	st.woq_calls += u.woq_calls;
+	st.woq_did_work += u.woq_did_work;
+	if (STATS != 0 && st.statscount >= STATS) {
+		out << "Good: " << st.loop_free << " / " << st.good;
+		if (SEARCH_LOOPS && st.badin > 0) out << ", delooped: " << st.delooped << " / " << st.badin;
+		out << ", big conflicts: " << st.woq_did_work << " / " << st.woq_calls;
+		out << ", avgpow2 = " << ((unsigned long) (-st.pow2 / st.statscount * 100.0)) / 100.0 << '\n' << std::flush;
+		st.statscount = st.good = st.loop_free = st.badin = st.delooped = st.woq_calls = st.woq_did_work = 0;
+		st.pow2 = 0.0;
+	}
+}
+
 void search_state::run_subtree (
 	search_unit *unit,
 	int	two_power)
 {
 	search_context context;
 	std::ostringstream out;
-	uint64_t h;
-	int	i;
 
 	// Start this subtree's random stream at a position chosen by where the subtree is in the search tree
-	h = mix64 (RANDOM_SEED ^ ((uint64_t) two_power << 32));
-	for (i = 1; i <= search_depth; i++) h = mix64 (h ^ (uint64_t) search_powers[i]);
-	context.rs.randoms_index = (unsigned int) (h & 2047);
-	context.rs.randoms255_index = (unsigned int) ((h >> 16) & 2047);
+	seed_stream (context.rs, two_power, search_powers, search_depth);
 	std::ostringstream leaf_log;
 	context.out = &out;
 	if (main_context.leaf_log) context.leaf_log = &leaf_log;
@@ -4073,30 +4133,150 @@ void parallelSearch (
 		search_unit *u = units[i].get ();
 		*saved_out << u->preamble << u->output << std::flush;
 		if (main_context.leaf_log) *main_context.leaf_log << u->leaf_log;
-		st.winners += u->stats.winners;
-		st.subst_winners += u->stats.subst_winners;
-		st.losers += u->stats.losers;
-		st.total_good += u->stats.total_good;
-		st.runs += u->stats.runs;
-		st.balanced += u->stats.balanced;
-		st.statscount += u->stats.statscount;
-		st.good += u->stats.good;
-		st.loop_free += u->stats.loop_free;
-		st.pow2 += u->stats.pow2;
-		st.badin += u->stats.badin;
-		st.delooped += u->stats.delooped;
-		st.woq_calls += u->stats.woq_calls;
-		st.woq_did_work += u->stats.woq_did_work;
-		if (STATS != 0 && st.statscount >= STATS) {
-			*saved_out << "Good: " << st.loop_free << " / " << st.good;
-			if (SEARCH_LOOPS && st.badin > 0) *saved_out << ", delooped: " << st.delooped << " / " << st.badin;
-			*saved_out << ", big conflicts: " << st.woq_did_work << " / " << st.woq_calls;
-			*saved_out << ", avgpow2 = " << ((unsigned long) (-st.pow2 / st.statscount * 100.0)) / 100.0 << '\n' << std::flush;
-			st.statscount = st.good = st.loop_free = st.badin = st.delooped = st.woq_calls = st.woq_did_work = 0;
-			st.pow2 = 0.0;
-		}
+		commit_stats (st, u->stats, *saved_out);
 		units[i].reset ();
 	}
 	*saved_out << enum_out.str () << std::flush;
+	for (auto &w : workers) w.join ();
+}
+
+// How promising a leaf looks before wac-a-mole (lower is better): how far the search primes and the wac-a-mole primes
+// are from balance, plus a quarter of the 2s still to generate.  Measured on a logged search, the best 10% of a power
+// of 2's leaves by this rank held about 27% of the runs that balanced the middle primes (docs/PLAN.md).
+float search_state::leaf_rank ()
+{
+	small_prime_powers *net = &net_powers[SEARCH_DEPTH];
+	int	sum = 0;
+	ID	p;
+
+	for (p = 1; p <= SEARCH_DEPTH; p++) sum += abs (net->getPower (p));
+	for (p = SEARCH_DEPTH+1; p < WAC_A_MOLE_LIMIT; p++) sum += abs (net->get (p));
+	return ((float) sum + (float) -net->get2 () / 4.0f);
+}
+
+// Save every leaf below this node (search powers at depths <= floor stay fixed) with its rank
+void search_state::collect_leaves (
+	int	floor,
+	std::vector<ranked_leaf> &leaves)
+{
+	while (traverse (floor, SEARCH_DEPTH)) {
+		ranked_leaf leaf;
+		memcpy (leaf.powers, search_powers, sizeof (leaf.powers));
+		leaf.rank = leaf_rank ();
+		leaves.push_back (leaf);
+	}
+}
+
+// Recreate the state traverse leaves at a saved leaf: the search primes' sigma chains, then prep_for_search
+void search_state::rebuild_leaf (
+	const ranked_leaf &leaf)
+{
+	add2 (sigma_chain_database.get_sigma_chain (0, leaf.powers[0]));
+	for (int d = 1; d <= SEARCH_DEPTH; d++) {
+		sigma_chain *sc = sigma_chain_database.get_sigma_chain (d, leaf.powers[d]);
+		net_powers[d].add (&net_powers[d-1], sc->get_small_powers ());
+		search_powers[d] = leaf.powers[d];
+	}
+	search_depth = SEARCH_DEPTH;
+	prep_for_search ();
+}
+
+// Best-first search of the tree below ss (positioned at a power of two).  Collect all the leaves (in parallel below
+// SPLIT_DEPTH when there are threads), rank them, and run wac-a-mole on the best BEST_FIRST_FRACTION of them in rank
+// order, BEST_FIRST_CHUNK leaves at a time per thread.  Each leaf's random stream is seeded from the leaf itself, and
+// output is printed in rank order, so the results do not depend on the number of threads.
+#define BEST_FIRST_CHUNK	64
+void bestFirstSearch (
+	search_state &ss,
+	int	two_power)
+{
+	std::vector<ranked_leaf> leaves;
+	std::ostringstream discard;
+	std::ostream *saved_out = ss.ctx->out;
+	int	threads = THREADS > 1 ? THREADS : 1;
+
+	// Collect the leaves.  Progress lines are dropped: they mean nothing once the leaves are reordered.
+	ss.ctx->out = &discard;
+	if (THREADS > 1 && SPLIT_DEPTH >= 1) {
+		std::vector<search_state> roots;
+		while (ss.traverse (0, SPLIT_DEPTH)) roots.push_back (ss);
+		std::vector<std::vector<ranked_leaf>> parts (roots.size ());
+		std::atomic<size_t> next (0);
+		std::vector<std::thread> workers;
+		for (int t = 0; t < threads; t++) {
+			workers.emplace_back ([&] {
+				search_context context;
+				std::ostringstream out;
+				context.out = &out;
+				thread_out = &out;
+				for (size_t i; (i = next++) < roots.size (); ) {
+					roots[i].ctx = &context;
+					roots[i].collect_leaves (SPLIT_DEPTH, parts[i]);
+					out.str ("");
+				}
+				thread_out = &std::cout;
+			});
+		}
+		for (auto &w : workers) w.join ();
+		for (auto &part : parts) leaves.insert (leaves.end (), part.begin (), part.end ());
+	} else
+		ss.collect_leaves (0, leaves);
+	ss.ctx->out = saved_out;
+
+	// Most promising first; equal ranks keep tree order
+	std::stable_sort (leaves.begin (), leaves.end (), [] (const ranked_leaf &a, const ranked_leaf &b) { return a.rank < b.rank; });
+	size_t run = (size_t) ceil (BEST_FIRST_FRACTION * (double) leaves.size ());
+	if (run > leaves.size ()) run = leaves.size ();
+	*saved_out << "Best-first: " << leaves.size () << " leaves, running the best " << run << ".\n" << std::flush;
+
+	// Run them, a chunk of leaves per task, and print each chunk's results in rank order
+	struct chunk_result {
+		std::string output, leaf_log;
+		search_stats stats;
+		bool	done = false;
+	};
+	size_t nchunks = (run + BEST_FIRST_CHUNK - 1) / BEST_FIRST_CHUNK;
+	std::vector<chunk_result> results (nchunks);
+	std::mutex lock;
+	std::condition_variable finished;
+	std::atomic<size_t> next (0);
+	std::vector<std::thread> workers;
+	for (int t = 0; t < threads; t++) {
+		workers.emplace_back ([&] {
+			for (size_t c; (c = next++) < nchunks; ) {
+				search_context context;
+				std::ostringstream out, leaf_log;
+				context.out = &out;
+				if (main_context.leaf_log) context.leaf_log = &leaf_log;
+				context.print_stats = FALSE;
+				thread_out = &out;
+				reset_sigma_chain_failure_reports ();
+				for (size_t i = c * BEST_FIRST_CHUNK; i < run && i < (c + 1) * BEST_FIRST_CHUNK; i++) {
+					search_state leaf_state (&context);
+					seed_stream (context.rs, two_power, leaves[i].powers, SEARCH_DEPTH);
+					leaf_state.rebuild_leaf (leaves[i]);
+					leaf_state.finish_search ();
+				}
+				thread_out = &std::cout;
+				std::lock_guard<std::mutex> guard (lock);
+				results[c].output = out.str ();
+				results[c].leaf_log = leaf_log.str ();
+				results[c].stats = context.stats;
+				results[c].done = true;
+				finished.notify_all ();
+			}
+		});
+	}
+	for (size_t c = 0; c < nchunks; c++) {
+		{
+			std::unique_lock<std::mutex> guard (lock);
+			finished.wait (guard, [&] { return results[c].done; });
+		}
+		*saved_out << results[c].output << std::flush;
+		if (main_context.leaf_log) *main_context.leaf_log << results[c].leaf_log;
+		commit_stats (main_context.stats, results[c].stats, *saved_out);
+		results[c].output.clear ();
+		results[c].leaf_log.clear ();
+	}
 	for (auto &w : workers) w.join ();
 }
