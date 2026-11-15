@@ -56,7 +56,15 @@ and prime and without the old cap at 2^125. `configs/mpfn.ini` uses them, with
 `PruneN` multipliers 1.4× the earlier values (4.4 3.8 3.7 3.6 1.6 1.2 1.1 1.0):
 at depth 8 that searches a similar-size tree while keeping about 3.7× as many
 known MPFNs (about 2× at depth 6). Without `HeuristicsFile` the built-in tables
-are used, which need the earlier multipliers. See docs/PLAN.md. `CountLeaves=1` only counts the leaves
+are used, which need the earlier multipliers. See docs/PLAN.md.
+
+`HeuristicWindow` (default 2.0; `configs/mpfn.ini` uses 8) is how many extra
+standard deviations beyond `PruneN` the search uses when choosing which powers
+of the next search prime to try. Those powers are chosen before their sigma
+chains are added, and a chain can move a power into range, so a margin of 2
+skipped most nodes that pass the pruning test (about 98% at depth 8). With 8,
+the search tries everything the pruning accepts; expect a much larger tree for
+the same `PruneN`, and lower `PruneN` if that is too slow. `CountLeaves=1` only counts the leaves
 of the search tree that survive pruning, to measure a pruning setup.
 
 `Threads=N` in `mpfn.ini` runs the search on N worker threads (default 1, the

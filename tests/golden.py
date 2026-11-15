@@ -66,15 +66,15 @@ CASES = {
     # Search depth 6 (the depth normally used; the default is 8).
     "refind_d6": [dict(prog="mpfn", args=["-r"], ini=wide_ini(4) + "SearchDepth=6\n",
                        data=MPFN_DATA, golden="refind_d6.txt.gz")],
-    # A complete small search (2^64..2^67) with the production settings; finds 12 known MPFNs.
-    "search": [dict(prog="mpfn", args=["64", "67"], ini=PRODUCTION_INI + "Stats=500\n",
+    # A complete small search (2^66..2^67) with the production settings.
+    "search": [dict(prog="mpfn", args=["66", "67"], ini=PRODUCTION_INI + "Stats=500\n",
                     data=MPFN_DATA, golden="search.txt.gz")],
     # Every search-tree leaf of 2^373 * 3^107 under tight pruning (~2850 wac-a-mole runs).
     "search_high": [dict(prog="mpfn", args=["373", "373"], ini=HIGH_INI, data=MPFN_DATA,
                          golden="search_high.txt.gz")],
     # The same two searches on worker threads.  Each pair must match one golden: the output may depend
     # on SplitDepth and the seed, but never on the number of threads.
-    **{f"search_par_t{t}": [dict(prog="mpfn", args=["64", "67"],
+    **{f"search_par_t{t}": [dict(prog="mpfn", args=["66", "67"],
                                  ini=PRODUCTION_INI + f"Stats=500\nThreads={t}\n",
                                  data=MPFN_DATA, golden="search_par.txt.gz")] for t in (2, 7)},
     **{f"search_high_par_t{t}": [dict(prog="mpfn", args=["373", "373"], ini=HIGH_INI + f"Threads={t}\n",

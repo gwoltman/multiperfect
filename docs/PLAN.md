@@ -213,6 +213,19 @@ with the earlier multipliers stay covered by the golden_refind_builtin test.
   - So at equal cost the fitted tables keep ~3.7× (depth 8) / ~2× (depth 6) as many known MPFNs.
 * Caveat: the known MPFNs were mostly found with the old pruning, so regions the old bands excluded are under-
   represented in the data; the fitted tables concentrate the search where known MPFNs are.
+
+**Candidate window bug** (found from 2^292's tiny depth-5 tree): the powers of the next search prime that the tree
+tries are chosen from the parent node, before their sigma chains are added, within (PruneN + 2) sd
+(`min/max_heuristic_power`). A chain's own 2s and small primes move a power into or out of range, so most nodes that
+pass the post-chain test were never tried. Made the +2 a setting, `HeuristicWindow`; leaves converge by about 8.
+* Depth 5, fitted 2.0: 2^292 5,680 → 1,465,184 leaves; 2^256 4,815 → 958,525; 2^253 0 → 129,107; 2^290 550k → 2.04M.
+* Depth 8, built-in tables with the original multipliers: 8.06M → 496M leaves over the 8 sample powers, i.e. the old
+  production setup searched ~1.6% of the tree its own pruning accepts.
+* Comparison redone with window 8 (refind recall is unaffected; only leaf counts change): depth 8, built-in ×1.0 =
+  496M leaves keeping 7.6% of held-out known MPFNs; fitted ×1.4 = 275M keeping 28.5%. Depth 6: built-in ×1.0 = 72M,
+  33.6%; fitted ×1.4 = 35M, 61.0%. The fitted tables' advantage stands.
+* configs/mpfn.ini now sets HeuristicWindow=8. The production test search (2^66..2^67) finds 15 known MPFNs instead
+  of 9 with the window at 2.
 * Refit pruning stats from the 5880-entry mpfn.db, including pow2 > 125, and model in terms of more than pow2.
 * Local search upgrades: tabu list / no-revisit hash (your idea 44), restarts, simulated-annealing acceptance instead of fixed first-better-of-3.
 * For large 2^k, hand the near-balanced residual to an exact solver: choose exponent e_p per prime so Σ v_q(σ(p^e_p)) = e_q — a small integer CSP that CP-SAT/ILP can often close where random walk stalls.
