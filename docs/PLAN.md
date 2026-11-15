@@ -95,6 +95,7 @@ Baseline (MSVC 14.44 /O2 /arch:AVX2, this machine):
   and ASan is clean on every test mode.
 * `STDEVS` for prime 13, segment 95.8→127.5: endpoint `0.2301245` — almost surely a typo for `0.02301245`. Combined with the pow2 clamp, **prime-13 pruning is ~10× too loose for every large-2^k search**. (Changes search behavior — will not "fix" silently.)
 * `score_it` STRICT_SCORING: `#elif SEARCH_DEPTH >= 7` comes before `>= 8`, so prime 23 is never weighted at depth 8.
+  (Changed deliberately in phase 3: the new default weights include prime 23, and primes 3 and 5.)
 * `strategy_2`: `semis_changed` read uninitialized on first iteration.
 * ~~`TRY_LARGER_POWER_FIRST`, `COUNT_SUBST`, `full_search` are dead/broken~~ (removed in phase 1); `readSubstitutionDatabase` padding has a "this does not work" comment.
 * `isNewMPFN` compares by ID<20, which no longer means "first 20 primes" under the reordered layout.
@@ -118,7 +119,8 @@ Baseline (MSVC 14.44 /O2 /arch:AVX2, this machine):
   layout, SSE_SCORING, TRY_LARGER_POWER_FIRST, FLTCHK, COUNT_SUBST, DEPTH_TESTING, VALIDATE_SUBSTITUTIONS,
   full_search, TIMERS (timers.c was never in the repo — use a real profiler). NET_POWER_STATS kept.
 * ✅ `SearchDepth` is a runtime ini option (1..8); output is byte-identical to builds compiled at depths 8, 6
-  and 4. The depth-8 scoring quirk (prime 23 never weighted) is preserved on purpose.
+  and 4. The depth-8 scoring quirk (prime 23 never weighted) is preserved on purpose
+  (until phase 3's new score weights).
 * ✅ Strategies 1-4 merged into one `wac_a_mole (first_better, locked)` (−472 lines), byte-identical for
   each strategy. Invalid Strategy values are now rejected (they used to leave the result uninitialized).
 * ✅ Mutable search state moved off globals: the random-table positions, all counters and finish_search's
@@ -261,6 +263,20 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
   gain does not carry over: at depth 8 collecting the wider tree (68M leaves) costs a lot, and the ranking's edge over
   the narrower box is smaller. Worth retrying with a fraction/widening tuned for depth 8 (e.g. x1.5 and 0.6), or with
   cheaper leaf collection.
+* ✅ **Search-prime score weights** (now the default; `SearchWeights=w3,w5,...` overrides). `score_it` adds weight ×
+  |net power| for each search prime. The original weights skipped primes 3 and 5 (and 23 at depth 8, by the #elif
+  bug), so wac-a-mole moves that unbalanced 3 or 5 cost nothing and were often accepted. New default = original
+  schedule + 2 for primes 3 and 5 at every depth + 8 for prime 23 at depth 8 (depth 8: 2,2,2,4,4,8,8,8; depth 6:
+  2,2,2,4,4,8; depth 5: 2,2,4,8,8).
+  * Refind recall (wide pruning): depth 8, 2^200..299 70.6% → 75.7%, 2^300+ 66.8% → 74.5%; depth 6, 2^200..299
+    47.6% → 54.2%, 2^300+ 20.7% → 28.7%. Weighting 3 and 5 higher (8) was worse.
+  * Real depth-5 search 2^250..2^259 (runs/weights_d5_250-259, same tree of 10.67M leaves): 11 MPFNs in 736 s →
+    24 in 826 s, about 1.95× MPFNs per hour. Fewer runs balance the middle primes (2.76% → 2.45%) but far more of
+    those that do finish as MPFNs.
+  * Real depth-8 search 2^160..2^165 (runs/production_old_vs_new_160-165): 45 MPFNs in 380-400 s → 44 in 482 s, no
+    gain and about 20% slower. Small 2^k are easy enough that the old weights already balance them; the gain is at
+    large 2^k. Made the default anyway since searching effort is now aimed at large exponents; for small 2^k
+    `SearchWeights=0,0,2,4,4,8,8,0` restores the old behavior (the refind_builtin golden uses it).
 * Refit pruning stats from the 5880-entry mpfn.db, including pow2 > 125, and model in terms of more than pow2.
 * Local search upgrades: tabu list / no-revisit hash (your idea 44), restarts, simulated-annealing acceptance instead of fixed first-better-of-3.
 * For large 2^k, hand the near-balanced residual to an exact solver: choose exponent e_p per prime so Σ v_q(σ(p^e_p)) = e_q — a small integer CSP that CP-SAT/ILP can often close where random walk stalls.

@@ -78,6 +78,13 @@ lines (`3^N`) are not printed in this mode. `LeafLog=<file>` writes one CSV
 line per wac-a-mole run (leaf features, score along the way, outcome) for
 analysis with `tools/leaf_analysis.py`.
 
+`SearchWeights=w3,w5,w7,...` sets how heavily wac-a-mole's score penalizes
+each search prime being out of balance (one weight per search prime, starting
+with 3). The default for depth 8 is `2,2,2,4,4,8,8,8`; the original program used
+`0,0,2,4,4,8,8,0`, never weighting 3, 5 or 23. The new weights find about twice
+as many MPFNs per hour at large 2^k (a depth-5 search of 2^250..2^259) but are
+no better and about 20% slower at small 2^k (2^160..2^165); see docs/PLAN.md.
+
 `Threads=N` in `mpfn.ini` runs the search on N worker threads (default 1, the
 original sequential search). Each node of the search tree at depth `SplitDepth`
 (default 5, capped below `SearchDepth`) is a separate unit of work with its own

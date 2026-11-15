@@ -271,7 +271,27 @@ int	BEST_FIRST = 0;			// Collect each 2^k's leaves, rank them, and run wac-a-mol
 float	BEST_FIRST_FRACTION = 1.0f;	// ... running only this fraction of them (the best ranked)
 char	LEAF_LOG[260] = {0};		// If set, write one CSV line per wac-a-mole run to this file
 int	SEARCH_WEIGHTS[MAX_SEARCH_DEPTH+1] = {0};	// SearchWeights: score weight of each search prime's imbalance
-int	CUSTOM_SEARCH_WEIGHTS = FALSE;	// ... if set; otherwise the original weights for the search depth
+int	CUSTOM_SEARCH_WEIGHTS = FALSE;	// ... if set; otherwise default_search_weights for the search depth
+
+// Built-in score weights of search primes 3,5,7,11,... by search depth.  The original code weighted only primes 7..19
+// (never 3, 5 or 23); adding 2 for primes 3 and 5 and 8 for prime 23 raised refind recall at depths 6 and 8 and about
+// doubled MPFNs per hour in a depth-5 search of 2^250..2^259.  See docs/PLAN.md.  The original schedule, by depth:
+// 3: 0,0,6   4: 0,0,4,8   5: 0,0,4,8,8   6: 0,0,2,4,4,8   7 and 8: 0,0,2,4,4,8,8(,0).
+static void default_search_weights (int depth, int *weights)
+{
+	static const int table[MAX_SEARCH_DEPTH+1][MAX_SEARCH_DEPTH] = {
+		{0},
+		{2},
+		{2,2},
+		{2,2,6},
+		{2,2,4,8},
+		{2,2,4,8,8},
+		{2,2,2,4,4,8},
+		{2,2,2,4,4,8,8},
+		{2,2,2,4,4,8,8,8},
+	};
+	for (int p = 1; p <= MAX_SEARCH_DEPTH; p++) weights[p] = (p <= depth) ? table[depth][p-1] : 0;
+}
 int	COUNT_LEAVES = 0;		// Only count the search-tree leaves that survive pruning (to measure pruning)
 int	THREADS = 1;			// Threads searching in parallel; 1 is the original sequential search
 int	SPLIT_DEPTH = 5;		// With THREADS > 1, each node at this search depth is a separate unit of work
@@ -917,20 +937,8 @@ public:
 		score = num_needing_work;
 
 		// Adjust the score for search powers that are out of whack for generating an MPFN.
-		// Depth 8 deliberately uses the depth-7 weights: the original #if chain tested ">= 7" before ">= 8",
-		// so prime 23 was never weighted.  Kept for identical results; see docs/PLAN.md.
-		if (CUSTOM_SEARCH_WEIGHTS)
-			for (int p = 1; p <= SEARCH_DEPTH; p++) score += abs (s->get (p)) * SEARCH_WEIGHTS[p];
-		else if (SEARCH_DEPTH == 3)
-			score += abs(s->get(3)) * 6;				// Reward prime 7 close to zero
-		else if (SEARCH_DEPTH == 4)
-			score += abs(s->get(3)) * 4 + abs(s->get(4)) * 8;	// Reward prime 7,11 close to zero
-		else if (SEARCH_DEPTH == 5)
-			score += abs(s->get(3)) * 4 + (abs(s->get(4)) + abs(s->get(5))) * 8;		// Reward primes 7,11,13 close to zero
-		else if (SEARCH_DEPTH == 6)
-			score += abs(s->get(3)) * 2 + (abs(s->get(4)) + abs(s->get(5))) * 4 + abs(s->get(6)) * 8; // Reward primes 7,11,13,17 close to zero
-		else if (SEARCH_DEPTH >= 7)
-			score += abs(s->get(3)) * 2 + (abs(s->get(4)) + abs(s->get(5))) * 4 + (abs(s->get(6)) + abs(s->get(7))) * 8; // Reward primes 7,11,13,17,19 close to zero
+		// Reward search primes close to balance (weights from SearchWeights or default_search_weights)
+		for (int p = 1; p <= SEARCH_DEPTH; p++) score += abs (s->get (p)) * SEARCH_WEIGHTS[p];
 
 		// If we've jacked up the power of one exponent (HYPERPOWER), then give
 		// extra weight to how far out of balance this exponent is.  But once we
@@ -3120,7 +3128,8 @@ int __cdecl main (int argc, char *argv[])
 				while (*q && *q != ',') q++;
 				if (*q == ',') q++;
 			}
-		}
+		} else
+			default_search_weights (SEARCH_DEPTH, SEARCH_WEIGHTS);
 	}
 	COUNT_LEAVES = IniGetInt (INI_FILE, "CountLeaves", 0);
 	IniGetString (INI_FILE, "LeafLog", LEAF_LOG, sizeof (LEAF_LOG), "");
