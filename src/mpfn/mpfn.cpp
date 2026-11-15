@@ -1127,10 +1127,10 @@ public:
 
 	// Finish off a search.  See if it results in a mpfn
 	void finish_search ();
-	int strategy_1 ();		// Score-less wac-a-mole search
-	int strategy_2 ();		// Use scoring to select first wac-a-mole that improves score
-	int strategy_3 ();		// "Lock-in" small prime sigma chains that would undo current medium prime sigma chains
-	int strategy_4 ();		// "Lock-in" small prime sigma chains and scoring
+	// Strategy 1: plain wac-a-mole.  2: first-better-of scoring.  3: plain with "locked-in" small primes that would undo
+	// the current medium prime sigma chains.  4: first-better-of with locking.
+	int wac_a_mole (bool first_better, bool locked);
+	void fix_locked_primes (unsigned char *locked_list);
 
 #if NUM_SEMI_SMALL_PRIMES > 0
 	int work_on_semis (unsigned char *trial_small_powers, small_prime_powers *trial_net_powers, unsigned char *locked_list = NULL); // Work on the semi-small primes
@@ -2387,10 +2387,7 @@ static	int	delooped = 0;
 
 // Call routine that will implement one of our search strategies
 
-	if (STRATEGY == 1) result = strategy_1 ();
-	else if (STRATEGY == 2) result = strategy_2 ();
-	else if (STRATEGY == 3) result = strategy_3 ();
-	else if (STRATEGY == 4) result = strategy_4 ();
+	result = wac_a_mole (STRATEGY == 2 || STRATEGY == 4, STRATEGY >= 3);
 
 // Increment loser count in we did not find a set of powers that balanced
 
@@ -2570,128 +2567,24 @@ exit:
 
 
 
-// First strategy is wac-a-mole.  Pick a random small prime and fix it.
-int search_state::strategy_1 ()
-{
-	ID	p;
-	int	count, perturbate_count, conflict_count, more_power, old_power, new_power;
-	sigma_chain *sc;
-	score_and_select score1;
-	int	semis_changed;
-
-// Score the current state
-
-	score1.score_it (&net_powers[SEARCH_DEPTH]);
-
-// Do a number of passes, picking a random exponent to correct
-
-	perturbate_count = PERTURBATE;
-	conflict_count = CONFLICT_CHECK_COUNT;
-	for (count = SETTLE_COUNT; ; count--) {
-
-// Every so often check for conflicts in the medium powers
-
-		if (--conflict_count == 0) {
-			work_on_queue (1);
-#if NUM_SEMI_SMALL_PRIMES > 0
-			semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH]);
-#endif
-			score1.score_it (&net_powers[SEARCH_DEPTH]);
-			conflict_count = CONFLICT_CHECK_COUNT;
-		}
-
-// See if we have a solution to the small prime powers.  We have to check for medium prime conflicts and re-score to verify a solution
-
-		if (score1.get_num_needing_work () == 0) {
-			work_on_queue ();
-#if NUM_SEMI_SMALL_PRIMES > 0
-			semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH]);
-#endif
-//gw----technically if there are semis needing work, we could try working on the semis several times
-			score1.score_it (&net_powers[SEARCH_DEPTH]);
-			if (score1.get_num_needing_work () == 0) {
-				if (conflicted || net_powers[SEARCH_DEPTH].first_semi_block_needing_work () != 0) return (FALSE);
-				if (!conflicted) return (TRUE);
-			}
-		}
-
-// Is it time to give up on finding a solution?
-
-		if (count == 0) return (FALSE);
-
-// Find a power that needs work
-
-		p = score1.get_next_work_needed ();
-		old_power = small_powers[p];
-		more_power = net_powers[SEARCH_DEPTH].get (p);
-		net_stat (2, p, more_power);
-//assert (more_power != 0);
-
-// Introduce a random perturbation.  This might knock us out of a loop and perhaps set us on course to find a real solution.
-
-		if (--perturbate_count == 0) {
-			more_power = 3;
-			perturbate_count = PERTURBATE;
-		}
-
-// A negative new power indicates the middle primes are out of balance.  For example, if work_on_queue added 331^2 sigma chain
-// then it also subtracted two 331^1 sigma chains.  If we later lose one of the 331s then we're one 331^1 sigma chain in arrears.
-
-		new_power = old_power + more_power;
-		if (new_power < 0) {
-//GW - is reducing conflict count this much a good idea?
-			conflict_count = 1;
-			continue;
-		}
-
-// Create a trial small_powers and net_powers for us to evaluate
-
-		if (old_power) {
-			sc = sigma_chain_database.get_sigma_chain (p, old_power);
-			net_powers[SEARCH_DEPTH].sub (sc->get_small_powers ());
-		}
-//std::cout << prime_database.get_prime_string (i) << " from " << power << " to " << power+more_power << '\n';
-//if (i == 11 && new_power == 8) new_power+=2;
-//if (i == 18 && new_power == 5) new_power++;
-//else if (i == 18 && new_power == 6) new_power++;
-//else if (i == 18 && new_power == 7) new_power++;
-
-		if (new_power) {
-
-			// Try power+1 first.  If it helps HYPERPOWER or generates itself (to justify using power+1) then
-			// prefer use of power+1.  Since we've never done this before, we hope it will find some new MPFNs.
-// we might need to beef this up.  For example, 37^8 gens zero 37s and 37^10 gens two 37s.  We could pre-build tables such
-// that if one needed 37^8, you'd look it up and find both the 37^8 and 37^10 sigma chain for use.
-			sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, new_power);
-			if (sc == NULL) return (FALSE);
-			net_powers[SEARCH_DEPTH].add (sc->get_small_powers ());
-		}
-
-		// Score the changed power.  Negatively adjust the score if the next fix would undo the power change we just made.
-#if NUM_SEMI_SMALL_PRIMES > 0
-		semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH]);
-#endif
-		score1.score_it (&net_powers[SEARCH_DEPTH]);
-
-//std::cout << "Using " << prime_database.get_prime_string (i) << " ^ " << new_power << '\n';
-		small_powers[p] = (unsigned char) new_power;
-	}
-}
-
-
-
-
-
-// Second strategy is first-better-of.  Use a scoring function to find a wac-a-mole prime that if fixed improves our score.
-int search_state::strategy_2 ()
+// Wac-a-mole: repeatedly pick a wac-a-mole prime whose power is out of balance and replace its sigma chain with
+// one that fixes it.  Returns TRUE if all the small and medium prime powers balance.
+//
+// first_better: score each candidate fix and take the first of FIRST_BEST_TRIALS that improves the score (Strategy 2 and 4).
+//	Otherwise the fix is applied directly (Strategy 1 and 3).
+// locked: the small primes whose sigma chains produced the current medium-prime conflicts are "locked" and are not
+//	picked; they are fixed in a batch at each conflict check (Strategy 3 and 4).
+int search_state::wac_a_mole (
+	bool	first_better,
+	bool	locked)
 {
 	int	count, perturbate_count, conflict_count;
 	sigma_chain *sc;
 	score_and_select score1, score2;
 	int	semis_changed = 0, adjusted_score1, adjusted_score2, pass;
-#if NUM_SEMI_SMALL_PRIMES > 0
 	unsigned char trial_small_powers[NUM_SMALL_PRIMES];	// Trial powers for semi-small primes
-#endif
+	unsigned char locked_list[divide_rounding_up(NUM_SMALL_PRIMES,8)] = {0};	// Read before first work_on_queue sets it
+	unsigned char *semis_locked_list = locked ? locked_list : NULL;
 	small_prime_powers trial_net_powers;			// Net powers during a trial
 
 // Score the current state
@@ -2701,16 +2594,22 @@ int search_state::strategy_2 ()
 // Do a number of passes, picking a random exponent to correct
 
 	perturbate_count = PERTURBATE;
-	conflict_count = CONFLICT_CHECK_COUNT;
+	conflict_count = locked ? 1 : CONFLICT_CHECK_COUNT;
 	for (count = SETTLE_COUNT; ; count--) {
 
-// Every so often check for conflicts in the medium powers
+// Every so often check for conflicts in the medium powers.  With locking this creates a new set of locked-in small primes,
+// and prior to doing this we have an opportunity to work on small primes that have been locked for a while.
 
 		if (--conflict_count == 0) {
-			work_on_queue (1);
-#if NUM_SEMI_SMALL_PRIMES > 0
-			semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH]);
-#endif
+			if (locked) {
+				fix_locked_primes (locked_list);
+				semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH]);
+				work_on_queue (1, locked_list);
+				semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH], locked_list);
+			} else {
+				work_on_queue (1);
+				semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH]);
+			}
 			score1.score_it (&net_powers[SEARCH_DEPTH]);
 			conflict_count = CONFLICT_CHECK_COUNT;
 		}
@@ -2719,20 +2618,67 @@ int search_state::strategy_2 ()
 
 		if (score1.get_num_needing_work () == 0) {
 			work_on_queue ();
-#if NUM_SEMI_SMALL_PRIMES > 0
 			semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH]);
-#endif
 //gw----technically if there are semis needing work, we could try working on the semis several times
 			score1.score_it (&net_powers[SEARCH_DEPTH]);
 			if (score1.get_num_needing_work () == 0) {
 				if (conflicted || net_powers[SEARCH_DEPTH].first_semi_block_needing_work () != 0) return (FALSE);
 				if (!conflicted) return (TRUE);
 			}
+			if (locked) conflict_count = 1;
 		}
 
 // Is it time to give up on finding a solution?
 
 		if (count == 0) return (FALSE);
+
+// Fix one prime in place, without scoring
+
+		if (!first_better) {
+			ID	p;
+			int	old_power, more_power, new_power;
+
+			if (locked) {
+				score1.mask_out_locked_primes (locked_list);
+				if (score1.get_num_needing_work () == 0) {
+					conflict_count = 1;
+					continue;
+				}
+			}
+			p = score1.get_next_work_needed ();
+			old_power = small_powers[p];
+			more_power = net_powers[SEARCH_DEPTH].get (p);
+			net_stat (2, p, more_power);
+
+			// Introduce a random perturbation.  This might knock us out of a loop and perhaps set us on course to find a real solution.
+			if (--perturbate_count == 0) {
+				more_power = 3;
+				perturbate_count = PERTURBATE;
+			}
+
+			// A negative new power indicates the middle primes are out of balance.  For example, if work_on_queue added 331^2 sigma chain
+			// then it also subtracted two 331^1 sigma chains.  If we later lose one of the 331s then we're one 331^1 sigma chain in arrears.
+			new_power = old_power + more_power;
+			if (new_power < 0) {
+//GW - is reducing conflict count this much a good idea?
+				conflict_count = 1;
+				continue;
+			}
+
+			if (old_power) {
+				sc = sigma_chain_database.get_sigma_chain (p, old_power);
+				net_powers[SEARCH_DEPTH].sub (sc->get_small_powers ());
+			}
+			if (new_power) {
+				sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, new_power);
+				if (sc == NULL) return (FALSE);
+				net_powers[SEARCH_DEPTH].add (sc->get_small_powers ());
+			}
+			semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH], semis_locked_list);
+			score1.score_it (&net_powers[SEARCH_DEPTH]);
+			small_powers[p] = (unsigned char) new_power;
+			continue;
+		}
 
 // Here we implement the first better of FIRST_BEST_TRIALS.
 
@@ -2743,11 +2689,17 @@ int search_state::strategy_2 ()
 
 // Find a power that needs work
 
+			if (locked) {
+				score1.mask_out_locked_primes (locked_list);
+				if (score1.get_num_needing_work () == 0) {
+					conflict_count = 1;
+					break;
+				}
+			}
 			p = score1.get_next_work_needed ();
 			old_power = small_powers[p];
 			more_power = net_powers[SEARCH_DEPTH].get (p);
 			net_stat (2, p, more_power);
-//assert (more_power != 0);
 
 // Introduce a random perturbation.  This might knock us out of a loop and perhaps set us on course to find a real solution.
 
@@ -2756,8 +2708,7 @@ int search_state::strategy_2 ()
 				perturbate_count = PERTURBATE;
 			}
 
-// A negative new power indicates the middle primes are out of balance.  For example, if work_on_queue added 331^2 sigma chain
-// then it also subtracted two 331^1 sigma chains.  If we later lose one of the 331s then we're one 331^1 sigma chain in arrears.
+// A negative new power indicates the middle primes are out of balance (see above).
 
 			new_power = old_power + more_power;
 			if (new_power < 0) {
@@ -2769,36 +2720,21 @@ int search_state::strategy_2 ()
 
 // Create a trial small_powers and net_powers for us to evaluate
 
-#if NUM_SEMI_SMALL_PRIMES > 0
 			memcpy (trial_small_powers+WAC_A_MOLE_LIMIT, small_powers+WAC_A_MOLE_LIMIT, NUM_SEMI_SMALL_PRIMES*sizeof (unsigned char));
-#endif
 			small_prime_powers *src_net_powers = &net_powers[SEARCH_DEPTH];
 			if (old_power) {
 				sc = sigma_chain_database.get_sigma_chain (p, old_power);
 				trial_net_powers.sub (src_net_powers, sc->get_small_powers ());
 				src_net_powers = &trial_net_powers;
 			}
-//std::cout << prime_database.get_prime_string (i) << " from " << power << " to " << power+more_power << '\n';
-//if (i == 11 && new_power == 8) new_power+=2;
-//if (i == 18 && new_power == 5) new_power++;
-//else if (i == 18 && new_power == 6) new_power++;
-//else if (i == 18 && new_power == 7) new_power++;
-
 			if (new_power) {
-
-			// Try power+1 first.  If it helps HYPERPOWER or generates itself (to justify using power+1) then
-			// prefer use of power+1.  Since we've never done this before, we hope it will find some new MPFNs.
-// we might need to beef this up.  For example, 37^8 gens zero 37s and 37^10 gens two 37s.  We could pre-build tables such
-// that if one needed 37^8, you'd look it up and find both the 37^8 and 37^10 sigma chain for use.
 				sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, new_power);
 				if (sc == NULL) return (FALSE);
 				trial_net_powers.add (src_net_powers, sc->get_small_powers ());
 			}
 
 			// Score the changed power.  Negatively adjust the score if the next fix would undo the power change we just made.
-#if NUM_SEMI_SMALL_PRIMES > 0
-			semis_changed = work_on_semis (trial_small_powers, &trial_net_powers);
-#endif
+			semis_changed = work_on_semis (trial_small_powers, &trial_net_powers, semis_locked_list);
 			score2.score_it (&trial_net_powers);
 			adjusted_score2 = score2.get_score () + semis_changed;
 			if (MUST_FIX_SELF) {
@@ -2826,12 +2762,9 @@ int search_state::strategy_2 ()
 			}
 			if (use_it) {
 //GW - we should do another trial power going in the opposite direction (to save memcpys)
-#if NUM_SEMI_SMALL_PRIMES > 0
 				memcpy (small_powers+WAC_A_MOLE_LIMIT, trial_small_powers+WAC_A_MOLE_LIMIT, NUM_SEMI_SMALL_PRIMES*sizeof (unsigned char));
-#endif
 				net_powers[SEARCH_DEPTH] = trial_net_powers;
 				score1 = score2;
-//std::cout << "Using " << prime_database.get_prime_string (i) << " ^ " << new_power << '\n';
 				small_powers[p] = (unsigned char) new_power;
 				break;
 			}
@@ -2839,356 +2772,36 @@ int search_state::strategy_2 ()
 	}
 }
 
-
-
-
-// Third strategy is wac-a-mole where the small primes that generate the current medium prime sigma chains cannot be changed.
-int search_state::strategy_3 ()
+// With locking, fix every locked wac-a-mole prime that is out of balance.
+void search_state::fix_locked_primes (
+	unsigned char *locked_list)
 {
 	ID	p;
-	int	count, perturbate_count, conflict_count, more_power, old_power, new_power;
+	int	more_power, old_power, new_power;
 	sigma_chain *sc;
-	unsigned char locked_list[divide_rounding_up(NUM_SMALL_PRIMES,8)] = {0};	// Read before first work_on_queue sets it
-	score_and_select score1;
-	int	semis_changed;
 
-// Score the current state
-
-	score1.score_it (&net_powers[SEARCH_DEPTH]);
-
-// Do a number of passes, picking a random exponent to correct
-
-	perturbate_count = PERTURBATE;
-	conflict_count = 1;
-	for (count = SETTLE_COUNT; ; count--) {
-
-// Every so often check for conflicts in the medium powers.  This may create a new set of locked-in small primes.
-// Prior to doing this we have an opportunity to work on small primes that have been locked for a while.
-
-		if (--conflict_count == 0) {
-			// Work on semi-small primes that were locked
-			for (p = SEARCH_DEPTH+1; p < WAC_A_MOLE_LIMIT; p++) {
-				if (p == HYPERPOWER) continue;
-				if (!bittst (locked_list, p)) continue;
-				more_power = net_powers[SEARCH_DEPTH].get(p);
-				if (more_power == 0) continue;
-				net_stat (2, p, more_power);
-				old_power = small_powers[p];
-				if (old_power) {
-					sc = sigma_chain_database.get_sigma_chain (p, old_power);
-					net_powers[SEARCH_DEPTH].sub (sc->get_small_powers ());
-				}
-				new_power = old_power + more_power;
-				if (new_power <= 0)
-					new_power = 0;
-				else {
-					sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, new_power);
-					if (sc == NULL) new_power = 0;
-					else net_powers[SEARCH_DEPTH].add (sc->get_small_powers ());
-				}
-				small_powers[p] = (unsigned char) new_power;
-			}
-#if NUM_SEMI_SMALL_PRIMES > 0
-			// Work on semi-small primes that were locked
-			semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH]);
-#endif
-			// Work on the medium prime conflicts generating a new locked list
-			work_on_queue (1, locked_list);
-#if NUM_SEMI_SMALL_PRIMES > 0
-			// Work on semi-small primes except those that are locked
-			semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH], locked_list);
-#endif
-			score1.score_it (&net_powers[SEARCH_DEPTH]);
-			conflict_count = CONFLICT_CHECK_COUNT;
-		}
-
-// See if we have a solution to the small prime powers.  We have to check for medium prime conflicts and re-score to verify a solution
-
-		if (score1.get_num_needing_work () == 0) {
-			work_on_queue ();
-#if NUM_SEMI_SMALL_PRIMES > 0
-			semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH]);
-#endif
-//gw----technically if there are semis needing work, we could try working on the semis several times
-			score1.score_it (&net_powers[SEARCH_DEPTH]);
-			if (score1.get_num_needing_work () == 0) {
-				if (conflicted || net_powers[SEARCH_DEPTH].first_semi_block_needing_work () != 0) return (FALSE);
-				if (!conflicted) return (TRUE);
-			}
-			conflict_count = 1;
-		}
-
-// Is it time to give up on finding a solution?
-
-		if (count == 0) return (FALSE);
-
-// Find a power that needs work
-
-		score1.mask_out_locked_primes (locked_list);
-		if (score1.get_num_needing_work () == 0) {
-			conflict_count = 1;
-			continue;
-		}
-		p = score1.get_next_work_needed ();
-		old_power = small_powers[p];
-		more_power = net_powers[SEARCH_DEPTH].get (p);
+	for (p = SEARCH_DEPTH+1; p < WAC_A_MOLE_LIMIT; p++) {
+		if (p == HYPERPOWER) continue;
+		if (!bittst (locked_list, p)) continue;
+		more_power = net_powers[SEARCH_DEPTH].get(p);
+		if (more_power == 0) continue;
 		net_stat (2, p, more_power);
-//assert (more_power != 0);
-
-// Introduce a random perturbation.  This might knock us out of a loop and perhaps set us on course to find a real solution.
-
-		if (--perturbate_count == 0) {
-			more_power = 3;
-			perturbate_count = PERTURBATE;
-		}
-
-// A negative new power indicates the middle primes are out of balance.  For example, if work_on_queue added 331^2 sigma chain
-// then it also subtracted two 331^1 sigma chains.  If we later lose one of the 331s then we're one 331^1 sigma chain in arrears.
-
-		new_power = old_power + more_power;
-		if (new_power < 0) {
-//GW - is reducing conflict count this much a good idea?
-			conflict_count = 1;
-			continue;
-		}
-
-// Create a trial small_powers and net_powers for us to evaluate
-
+		old_power = small_powers[p];
 		if (old_power) {
 			sc = sigma_chain_database.get_sigma_chain (p, old_power);
 			net_powers[SEARCH_DEPTH].sub (sc->get_small_powers ());
 		}
-//std::cout << prime_database.get_prime_string (i) << " from " << power << " to " << power+more_power << '\n';
-//if (i == 11 && new_power == 8) new_power+=2;
-//if (i == 18 && new_power == 5) new_power++;
-//else if (i == 18 && new_power == 6) new_power++;
-//else if (i == 18 && new_power == 7) new_power++;
-
-		if (new_power) {
-
-			// Try power+1 first.  If it helps HYPERPOWER or generates itself (to justify using power+1) then
-			// prefer use of power+1.  Since we've never done this before, we hope it will find some new MPFNs.
-// we might need to beef this up.  For example, 37^8 gens zero 37s and 37^10 gens two 37s.  We could pre-build tables such
-// that if one needed 37^8, you'd look it up and find both the 37^8 and 37^10 sigma chain for use.
+		new_power = old_power + more_power;
+		if (new_power <= 0)
+			new_power = 0;
+		else {
 			sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, new_power);
-			if (sc == NULL) return (FALSE);
-			net_powers[SEARCH_DEPTH].add (sc->get_small_powers ());
+			if (sc == NULL) new_power = 0;
+			else net_powers[SEARCH_DEPTH].add (sc->get_small_powers ());
 		}
-
-		// Score the changed power.  Negatively adjust the score if the next fix would undo the power change we just made.
-#if NUM_SEMI_SMALL_PRIMES > 0
-		semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH], locked_list);
-#endif
-		score1.score_it (&net_powers[SEARCH_DEPTH]);
-
-//std::cout << "Using " << prime_database.get_prime_string (i) << " ^ " << new_power << '\n';
 		small_powers[p] = (unsigned char) new_power;
 	}
 }
-
-
-
-
-
-
-// Fourth strategy is first-better-of plus locked primes.  Use a scoring function to find a wac-a-mole prime that if fixed improves our score.
-int search_state::strategy_4 ()
-{
-	int	count, perturbate_count, conflict_count;
-	sigma_chain *sc;
-	score_and_select score1, score2;
-	int	semis_changed, adjusted_score1, adjusted_score2, pass;
-#if NUM_SEMI_SMALL_PRIMES > 0
-	unsigned char trial_small_powers[NUM_SMALL_PRIMES];	// Trial powers for semi-small primes
-#endif
-	unsigned char locked_list[divide_rounding_up(NUM_SMALL_PRIMES,8)] = {0};	// Read before first work_on_queue sets it
-	small_prime_powers trial_net_powers;			// Net powers during a trial
-
-// Score the current state
-
-	score1.score_it (&net_powers[SEARCH_DEPTH]);
-
-// Do a number of passes, picking a random exponent to correct
-
-	perturbate_count = PERTURBATE;
-	conflict_count = 1;
-	for (count = SETTLE_COUNT; ; count--) {
-
-// Every so often check for conflicts in the medium powers.  This may create a new set of locked-in small primes.
-// Prior to doing this we have an opportunity to work on small primes that have been locked for a while.
-
-		if (--conflict_count == 0) {
-			ID	p;
-			int	more_power, old_power, new_power;
-			// Work on semi-small primes that were locked
-			for (p = SEARCH_DEPTH+1; p < WAC_A_MOLE_LIMIT; p++) {
-				if (p == HYPERPOWER) continue;
-				if (!bittst (locked_list, p)) continue;
-				more_power = net_powers[SEARCH_DEPTH].get(p);
-				if (more_power == 0) continue;
-				net_stat (2, p, more_power);
-				old_power = small_powers[p];
-				if (old_power) {
-					sc = sigma_chain_database.get_sigma_chain (p, old_power);
-					net_powers[SEARCH_DEPTH].sub (sc->get_small_powers ());
-				}
-				new_power = old_power + more_power;
-				if (new_power <= 0)
-					new_power = 0;
-				else {
-					sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, new_power);
-					if (sc == NULL) new_power = 0;
-					else net_powers[SEARCH_DEPTH].add (sc->get_small_powers ());
-				}
-				small_powers[p] = (unsigned char) new_power;
-			}
-#if NUM_SEMI_SMALL_PRIMES > 0
-			// Work on semi-small primes that were locked
-			semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH]);
-#endif
-			// Work on the medium prime conflicts generating a new locked list
-			work_on_queue (1, locked_list);
-#if NUM_SEMI_SMALL_PRIMES > 0
-			// Work on semi-small primes except those that are locked
-			semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH], locked_list);
-#endif
-			score1.score_it (&net_powers[SEARCH_DEPTH]);
-			conflict_count = CONFLICT_CHECK_COUNT;
-		}
-
-// See if we have a solution to the small prime powers.  We have to check for medium prime conflicts and re-score to verify a solution
-
-		if (score1.get_num_needing_work () == 0) {
-			work_on_queue ();
-#if NUM_SEMI_SMALL_PRIMES > 0
-			semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH]);
-#endif
-//gw----technically if there are semis needing work, we could try working on the semis several times
-			score1.score_it (&net_powers[SEARCH_DEPTH]);
-			if (score1.get_num_needing_work () == 0) {
-				if (conflicted || net_powers[SEARCH_DEPTH].first_semi_block_needing_work () != 0) return (FALSE);
-				if (!conflicted) return (TRUE);
-			}
-			conflict_count = 1;
-		}
-
-// Is it time to give up on finding a solution?
-
-		if (count == 0) return (FALSE);
-
-// Here we implement the first better of FIRST_BEST_TRIALS.
-
-		adjusted_score1 = score1.get_score () + semis_changed;
-		for (pass = 0; ; pass++) {
-			ID	p;
-			int	old_power, more_power, new_power, use_it;
-
-// Find a power that needs work
-
-			score1.mask_out_locked_primes (locked_list);
-			if (score1.get_num_needing_work () == 0) {
-				conflict_count = 1;
-				break;
-			}
-			p = score1.get_next_work_needed ();
-			old_power = small_powers[p];
-			more_power = net_powers[SEARCH_DEPTH].get (p);
-			net_stat (2, p, more_power);
-//assert (more_power != 0);
-
-// Introduce a random perturbation.  This might knock us out of a loop and perhaps set us on course to find a real solution.
-
-			if (--perturbate_count == 0) {
-				more_power = 3;
-				perturbate_count = PERTURBATE;
-			}
-
-// A negative new power indicates the middle primes are out of balance.  For example, if work_on_queue added 331^2 sigma chain
-// then it also subtracted two 331^1 sigma chains.  If we later lose one of the 331s then we're one 331^1 sigma chain in arrears.
-
-			new_power = old_power + more_power;
-			if (new_power < 0) {
-//GW - is reducing conflict count this much a good idea?
-				conflict_count = 1;
-				if (score1.get_num_needing_work () == 0) break;
-				else continue;
-			}
-
-// Create a trial small_powers and net_powers for us to evaluate
-
-#if NUM_SEMI_SMALL_PRIMES > 0
-			memcpy (trial_small_powers+WAC_A_MOLE_LIMIT, small_powers+WAC_A_MOLE_LIMIT, NUM_SEMI_SMALL_PRIMES*sizeof (unsigned char));
-#endif
-			small_prime_powers *src_net_powers = &net_powers[SEARCH_DEPTH];
-			if (old_power) {
-				sc = sigma_chain_database.get_sigma_chain (p, old_power);
-				trial_net_powers.sub (src_net_powers, sc->get_small_powers ());
-				src_net_powers = &trial_net_powers;
-			}
-//std::cout << prime_database.get_prime_string (i) << " from " << power << " to " << power+more_power << '\n';
-//if (i == 11 && new_power == 8) new_power+=2;
-//if (i == 18 && new_power == 5) new_power++;
-//else if (i == 18 && new_power == 6) new_power++;
-//else if (i == 18 && new_power == 7) new_power++;
-
-			if (new_power) {
-
-			// Try power+1 first.  If it helps HYPERPOWER or generates itself (to justify using power+1) then
-			// prefer use of power+1.  Since we've never done this before, we hope it will find some new MPFNs.
-// we might need to beef this up.  For example, 37^8 gens zero 37s and 37^10 gens two 37s.  We could pre-build tables such
-// that if one needed 37^8, you'd look it up and find both the 37^8 and 37^10 sigma chain for use.
-				sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, new_power);
-				if (sc == NULL) return (FALSE);
-				trial_net_powers.add (src_net_powers, sc->get_small_powers ());
-			}
-
-			// Score the changed power.  Negatively adjust the score if the next fix would undo the power change we just made.
-#if NUM_SEMI_SMALL_PRIMES > 0
-			semis_changed = work_on_semis (trial_small_powers, &trial_net_powers, locked_list);
-#endif
-			score2.score_it (&trial_net_powers);
-			adjusted_score2 = score2.get_score () + semis_changed;
-			if (MUST_FIX_SELF) {
-				if (trial_net_powers.get (p) != 0) adjusted_score2 += 177;
-			} else {
-				if (trial_net_powers.get (p) == -more_power) adjusted_score2 += 177;
-			}
-
-			use_it = FALSE;
-			// Force using a perturbation
-			if (perturbate_count == 0) {
-				use_it = TRUE;
-				perturbate_count = PERTURBATE;
-			}
-			// If there are no other primes to try -- use this change
-			else if (score1.get_num_needing_work () == 0)
-				use_it = TRUE;
-			// Use this change if it is better than the original
-			else if (pass < FIRST_BEST_TRIALS) {
-				if (adjusted_score2 < adjusted_score1) use_it = TRUE;
-			}
-			// Use this change on the last pass unless it is horribly worse
-			else {
-				if (adjusted_score2 - adjusted_score1 <= MAX_WORSE_SCORE) use_it = TRUE;
-			}
-			if (use_it) {
-//GW - we should do another trial power going in the opposite direction (to save memcpys)
-#if NUM_SEMI_SMALL_PRIMES > 0
-				memcpy (small_powers+WAC_A_MOLE_LIMIT, trial_small_powers+WAC_A_MOLE_LIMIT, NUM_SEMI_SMALL_PRIMES*sizeof (unsigned char));
-#endif
-				net_powers[SEARCH_DEPTH] = trial_net_powers;
-				score1 = score2;
-//std::cout << "Using " << prime_database.get_prime_string (i) << " ^ " << new_power << '\n';
-				small_powers[p] = (unsigned char) new_power;
-				break;
-			}
-		}
-	}
-}
-
-
-
-
 
 
 //
@@ -3227,6 +2840,10 @@ int __cdecl main (int argc, char *argv[])
 		return (1);
 	}
 	STRATEGY = IniGetInt (INI_FILE, "Strategy", 1);
+	if (STRATEGY < 1 || STRATEGY > 4) {
+		std::cout << "Strategy must be between 1 and 4\n";
+		return (1);
+	}
 	HEURISTICS_BEFORE_PREP = IniGetInt (INI_FILE, "EarlyHeuristics", 1);
 	IniGetString (INI_FILE, "DefaultPrune", buf, sizeof (buf), "2.0");
 	IniGetString (INI_FILE, "DefaultPruneHi", buf2, sizeof (buf2), buf);
