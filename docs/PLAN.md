@@ -278,8 +278,48 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     large 2^k. Made the default anyway since searching effort is now aimed at large exponents; for small 2^k
     `SearchWeights=0,0,2,4,4,8,8,0` restores the old behavior (the refind_builtin golden uses it).
 * Refit pruning stats from the 5880-entry mpfn.db, including pow2 > 125, and model in terms of more than pow2.
-* Local search upgrades: tabu list / no-revisit hash (your idea 44), restarts, simulated-annealing acceptance instead of fixed first-better-of-3.
-* For large 2^k, hand the near-balanced residual to an exact solver: choose exponent e_p per prime so Σ v_q(σ(p^e_p)) = e_q — a small integer CSP that CP-SAT/ILP can often close where random walk stalls.
+* **Wac-a-mole diagnostics** (LeafLog end-of-run columns, NearMissLog, tools/nearmiss_solve.py). Depth 5, prune 2.0,
+  SettleCount 3000, 32 threads (runs/nearmiss):
+
+  |                                   | 2^250       | 2^350       |
+  |-----------------------------------|-------------|-------------|
+  | wac-a-mole runs                   | 1,286,162   | 3,082,509   |
+  | balanced the middle primes        | 11,193 (0.87%) | 583 (0.02%) |
+  | MPFNs                             | 1           | 0           |
+  | medium-power changes / run (median) | 12        | 76          |
+  | ... per 100 steps, failed runs    | 0.78        | 2.84        |
+  | most medium primes above one at once (median) | 1 | 2       |
+  | wac-a-mole primes out of balance at the end (median) | 10 | 13 |
+
+  * Revisiting is not the problem: a failed run returns to an exact earlier state on 0.7% of steps (0.3% at 2^350).
+    A tabu list would save little.
+  * Failed runs are not stuck, they are in equilibrium: the mean score is 48.5 at step 100, 47.3 at 1000 and 48.9
+    at 3000, with ~10 primes out of balance throughout. Balanced runs arrive at a nearly steady rate over the settle
+    count (per 500 steps: 2421, 2018, 1871, 1726, 1576, 1581). So success is a rare excursion of a random walk, not
+    the end of a descent; restarts would not help, a longer SettleCount gives a nearly linear gain, and a better move
+    rule must lower the equilibrium number of moles, not escape traps.
+  * Medium-prime collisions (George's observation) are the clearest difference at large 2^k: ~6x as many
+    work_on_queue changes per run, ~3.6x per step, and 45x fewer runs balance.
+  * Balanced is far from an MPFN at 2^250: 11,193 balanced runs gave 1 MPFN. A balanced state's search primes are
+    typically 11 off (median deficit), 20 at 2^350.
+  * **Exact repair does not work.** tools/nearmiss_solve.py models a leaf exactly with the sigma chains (each free
+    small prime takes any power with a chain; medium powers equal their generator counts with the differenced chains,
+    as work_on_queue does; all small primes balance except 2..17 >= 0). Checks: it reproduces mpfn's net powers on
+    3505 of 3506 consistent near misses (the other is an mpfn bug, below), and it re-finds 9 of 9 known 2^250 MPFNs
+    with 3 small-prime powers perturbed, each confirmed by exact sigma(n)/n. On real near misses (deficit <= 8, both
+    balanced and not; 80 tried on balanced only): with the out-of-balance primes plus 20, 40 or 80 random small primes free (and every medium
+    prime free) there is never an MPFN, proven in 1-3 s; with 120 of 162 free, still none in 9 of 12 (3 timed
+    out at 20 s); with 140 or all free, unknown after 20-30 s (~2000 small-power and ~12000 medium-power options).
+    Freeing the search primes too (leaving the leaf) did not help. Near misses are not near: they share almost
+    nothing with any MPFN. Solving whole leaves is far too slow (a wac-a-mole run costs ~2-3 ms of a thread).
+* **mpfn bug (found by the model check):** wac_a_mole's success test runs work_on_queue, then work_on_semis, and
+  returns TRUE without checking the medium primes again; a semi-small change can leave a medium prime at a stale
+  power. One 2^350 "balanced, not conflicted" state had 8191^2 with only one generator of 8191, and its net powers
+  include the 8191^2 chain. Effect: rare false "balanced" results (1 in 99 at 2^350, 0 in 3407 at 2^250); a false MPFN
+  would be caught by verification. Not fixed yet (changes goldens).
+* Local search upgrades still open: a move rule that lowers the equilibrium number of moles (e.g. prefer fixes
+  whose chains disturb fewer balanced primes or create fewer medium collisions); keep walking after a balanced
+  non-MPFN state instead of returning (balanced states arrive at a steady rate, and they rarely are MPFNs).
 
 **Phase 4 — GPU** (experimental)
 * Only after phase 2's dense, map-free state: one warp per walker, chain DB in L2/shared. Search tree branchiness makes this a research item, not a sure win.

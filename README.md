@@ -75,8 +75,13 @@ runs wac-a-mole on the most promising first. `BestFirstFraction=F` (default
 best ~40% finds about 30% more MPFNs per hour than the ordinary search with a
 `PruneN` giving the same number of leaves (docs/PLAN.md). Progress
 lines (`3^N`) are not printed in this mode. `LeafLog=<file>` writes one CSV
-line per wac-a-mole run (leaf features, score along the way, outcome) for
-analysis with `tools/leaf_analysis.py`.
+line per wac-a-mole run (leaf features, score along the way, outcome, and how
+the run ended: how far from an MPFN, how often it returned to an earlier state,
+how many medium-prime powers work_on_queue changed) for analysis with
+`tools/leaf_analysis.py`. `NearMissLog=<file>` writes the final state of every
+run that ended within `NearMissMax` (default 6) of an MPFN, for
+`tools/nearmiss_solve.py`, which tries to repair it exactly with OR-Tools'
+CP-SAT solver (`pip install ortools`).
 
 `SearchWeights=w3,w5,w7,...` sets how heavily wac-a-mole's score penalizes
 each search prime being out of balance (one weight per search prime, starting

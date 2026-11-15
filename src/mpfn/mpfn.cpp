@@ -144,6 +144,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 #include "emmintrin.h"
 #include "xmmintrin.h"
@@ -270,6 +271,8 @@ float	HEURISTIC_WINDOW = 2.0f;	// Extra std deviations beyond PruneN when choosi
 int	BEST_FIRST = 0;			// Collect each 2^k's leaves, rank them, and run wac-a-mole on the most promising first
 float	BEST_FIRST_FRACTION = 1.0f;	// ... running only this fraction of them (the best ranked)
 char	LEAF_LOG[260] = {0};		// If set, write one CSV line per wac-a-mole run to this file
+char	NEAR_MISS_LOG[260] = {0};	// If set, write the final state of wac-a-mole runs that came close to this file
+int	NEAR_MISS_MAX = 6;		// ... those whose deficit (distance from an MPFN, see deficit ()) is at most this
 int	SEARCH_WEIGHTS[MAX_SEARCH_DEPTH+1] = {0};	// SearchWeights: score weight of each search prime's imbalance
 int	CUSTOM_SEARCH_WEIGHTS = FALSE;	// ... if set; otherwise default_search_weights for the search depth
 
@@ -631,6 +634,7 @@ struct search_context {
 	int	refind_multiplier = 0;		// Its multiplier, or 0 when not refinding
 	std::ostream *out = &std::cout;		// Where this search's output goes
 	std::ostream *leaf_log = NULL;		// Where LeafLog lines go (NULL = not logging)
+	std::ostream *near_miss = NULL;		// Where NearMissLog lines go (NULL = not logging)
 	bool	print_stats = true;		// Print a stats line every STATS calls of finish_search
 };
 
@@ -1323,6 +1327,16 @@ public:
 	}
 	int	progress[6], best_score, last_step;
 
+	// Diagnostics of one wac-a-mole run (LeafLog / NearMissLog): how often it returned to a state it had already been in,
+	// and how much work_on_queue had to change medium-prime powers (collisions of medium primes)
+	void note_state ();
+	int	deficit ();
+	void dump_state (std::ostream &os, int result, score_and_select &score, int semis_out);
+	int	woq_changes = 0;			// Medium-prime power changes made by work_on_queue
+	int	max_above_one = 0;			// Most medium primes at a power above one at once
+	int	revisits = 0, stays = 0, distinct = 0;	// Steps that returned to an earlier state, stayed put, were new
+	uint64_t last_state_hash = 0;
+
 	// Test the heuristics.  TRUE means we should test this candidate.
 	bool test_heuristics (bool prepped_for_search = FALSE);
 	int min_heuristic_power ();
@@ -1984,6 +1998,7 @@ void search_state::work_on_queue (
 
 			// We'll need to rescan the medium powers from scratch since we're about to add and subtract medium powers
 			done = FALSE;
+			woq_changes++;
 			if (count_in_stats) { ctx->stats.woq_did_work++; count_in_stats = 0; }
 //std::cout << prime_database.get_prime_string (p) << " from " << old_power << " to " << new_power << '\n';
 
@@ -2430,6 +2445,58 @@ void search_state::validate ()
 }
 
 // LeafLog columns.  Features are taken after the linear passes, just before wac-a-mole.
+// Remember the current wac-a-mole state (the powers of the small primes and the medium primes above one) and count
+// whether it is new, the same as the last step, or a return to an earlier state of this run.
+static thread_local std::unordered_set<uint64_t> seen_states;
+void search_state::note_state ()
+{
+	uint64_t h = 1469598103934665603ULL;
+	for (ID p = SEARCH_DEPTH+1; p < NUM_SMALL_PRIMES; p++) h = (h ^ small_powers[p]) * 1099511628211ULL;
+	for (auto &kv : medium_powers_above_one) {
+		h = (h ^ kv.first) * 1099511628211ULL;
+		h = (h ^ (unsigned char) kv.second) * 1099511628211ULL;
+	}
+	if (last_state_hash == 0) seen_states.clear ();
+	if (h == last_state_hash) stays++;
+	else if (!seen_states.insert (h).second) revisits++;
+	else distinct++;
+	last_state_hash = h;
+	if ((int) medium_powers_above_one.size () > max_above_one) max_above_one = (int) medium_powers_above_one.size ();
+}
+
+// How far the small-prime powers are from an MPFN: the net powers of 2..17 may be positive (the multiplier) but not
+// negative; every other small prime must balance exactly.  0 = an MPFN, if the medium primes are consistent.
+int search_state::deficit ()
+{
+	int	d = 0;
+	for (ID p = 0; p < NUM_SMALL_PRIMES; p++) {
+		int v = net_powers[SEARCH_DEPTH].get (p);
+		d += (p <= 6) ? (v < 0 ? -v : 0) : abs (v);
+	}
+	return (d);
+}
+
+// NearMissLog: one line per near miss with everything needed to rebuild the state from the sigma chains.
+//	2^k;result;score;need;semis_out;conflicted;deficit;S 3^e ...;W p^e ...;M p^e ...;N p:net ...
+void search_state::dump_state (std::ostream &os, int result, score_and_select &score, int semis_out)
+{
+	ID	p;
+	os << search_powers[0] << ';' << result << ';' << score.get_score () << ';' << score.get_num_needing_work () << ';'
+	   << semis_out << ';' << (conflicted ? 1 : 0) << ';' << deficit () << ";S";
+	for (p = 1; p <= SEARCH_DEPTH; p++) os << ' ' << prime_database.get_prime_string (p) << '^' << search_powers[p];
+	os << ";W";
+	for (p = SEARCH_DEPTH+1; p < NUM_SMALL_PRIMES; p++)
+		if (small_powers[p]) os << ' ' << prime_database.get_prime_string (p) << '^' << (int) small_powers[p];
+	os << ";M";
+	for (auto &kv : medium_powers_above_one) os << ' ' << prime_database.get_prime_string (kv.first) << '^' << (int) kv.second;
+	os << ";N";
+	for (p = 0; p < NUM_SMALL_PRIMES; p++) {
+		int v = net_powers[SEARCH_DEPTH].get (p);
+		if (v) os << ' ' << prime_database.get_prime_string (p) << ':' << v;
+	}
+	os << '\n';
+}
+
 std::string leaf_log_header ()
 {
 	std::string h = "two_power";
@@ -2437,7 +2504,8 @@ std::string leaf_log_header ()
 	h += ",pow2_left";
 	for (ID p = 1; p <= SEARCH_DEPTH; p++) h += ",net" + std::string (prime_database.get_prime_string (p));
 	h += ",score0,need0,wac_abs,semis_out,semis_abs,conflicted,medium_above_one";
-	h += ",score100,need100,score300,need300,score1000,need1000,best_score,steps,balanced,mpfns\n";
+	h += ",score100,need100,score300,need300,score1000,need1000,best_score,steps,balanced,mpfns";
+	h += ",end_score,end_need,end_semis_out,end_conflicted,deficit,revisits,stays,distinct,woq_changes,max_above_one,end_above_one\n";
 	return (h);
 }
 
@@ -2611,6 +2679,7 @@ void search_state::finish_search ()
 		best_score = 1 << 30;
 		last_step = 0;
 	}
+	woq_changes = 0, max_above_one = 0, revisits = 0, stays = 0, distinct = 0, last_state_hash = 0;
 	result = wac_a_mole (STRATEGY == 2 || STRATEGY == 4, STRATEGY >= 3);
 	ran_wac_a_mole = TRUE;
 
@@ -2772,10 +2841,21 @@ void search_state::finish_search ()
 		line3.getline (buf, sizeof (buf)); *ctx->out << "diff: " << buf << '\n';
 	}
 exit:
-	if (ran_wac_a_mole && ctx->leaf_log) {
-		*ctx->leaf_log << leaf_line.str ();
-		for (i = 0; i < 6; i++) *ctx->leaf_log << ',' << progress[i];
-		*ctx->leaf_log << ',' << best_score << ',' << last_step << ',' << (result ? 1 : 0) << ',' << st.winners - old_winners_value << '\n';
+	if (ran_wac_a_mole && (ctx->leaf_log || ctx->near_miss)) {
+		score_and_select end;
+		int	semis_out = 0, def = deficit ();
+		end.score_it (&net_powers[SEARCH_DEPTH]);
+		for (ID p = WAC_A_MOLE_LIMIT; p < NUM_SMALL_PRIMES; p++) if (net_powers[SEARCH_DEPTH].get (p)) semis_out++;
+		if (ctx->leaf_log) {
+			*ctx->leaf_log << leaf_line.str ();
+			for (i = 0; i < 6; i++) *ctx->leaf_log << ',' << progress[i];
+			*ctx->leaf_log << ',' << best_score << ',' << last_step << ',' << (result ? 1 : 0) << ',' << st.winners - old_winners_value;
+			*ctx->leaf_log << ',' << end.get_score () << ',' << end.get_num_needing_work () << ',' << semis_out << ','
+				       << (conflicted ? 1 : 0) << ',' << def << ',' << revisits << ',' << stays << ',' << distinct << ','
+				       << woq_changes << ',' << max_above_one << ',' << medium_powers_above_one.size () << '\n';
+		}
+		if (ctx->near_miss && st.winners == old_winners_value && def <= NEAR_MISS_MAX)
+			dump_state (*ctx->near_miss, result, end, semis_out);
 	}
 
 // Print out the stats
@@ -2827,7 +2907,7 @@ int search_state::wac_a_mole (
 	perturbate_count = PERTURBATE;
 	conflict_count = locked ? 1 : CONFLICT_CHECK_COUNT;
 	for (count = SETTLE_COUNT; ; count--) {
-		if (ctx->leaf_log) note_progress (SETTLE_COUNT - count, score1);
+		if (ctx->leaf_log) note_progress (SETTLE_COUNT - count, score1), note_state ();
 
 // Every so often check for conflicts in the medium powers.  With locking this creates a new set of locked-in small primes,
 // and prior to doing this we have an opportunity to work on small primes that have been locked for a while.
@@ -3133,6 +3213,8 @@ int __cdecl main (int argc, char *argv[])
 	}
 	COUNT_LEAVES = IniGetInt (INI_FILE, "CountLeaves", 0);
 	IniGetString (INI_FILE, "LeafLog", LEAF_LOG, sizeof (LEAF_LOG), "");
+	IniGetString (INI_FILE, "NearMissLog", NEAR_MISS_LOG, sizeof (NEAR_MISS_LOG), "");
+	NEAR_MISS_MAX = IniGetInt (INI_FILE, "NearMissMax", NEAR_MISS_MAX);
 	BEST_FIRST = IniGetInt (INI_FILE, "BestFirst", 0);
 	{ char buf4[20]; IniGetString (INI_FILE, "BestFirstFraction", buf4, sizeof (buf4), "1.0"); BEST_FIRST_FRACTION = (float) atof (buf4); }
 	THREADS = IniGetInt (INI_FILE, "Threads", 1);
@@ -3252,6 +3334,12 @@ int __cdecl main (int argc, char *argv[])
 			if (!leaf_log_file) { std::cout << "Cannot open LeafLog file " << LEAF_LOG << '\n'; return (1); }
 			leaf_log_file << leaf_log_header ();
 			main_context.leaf_log = &leaf_log_file;
+		}
+		std::ofstream near_miss_file;
+		if (NEAR_MISS_LOG[0]) {
+			near_miss_file.open (NEAR_MISS_LOG);
+			if (!near_miss_file) { std::cout << "Cannot open NearMissLog file " << NEAR_MISS_LOG << '\n'; return (1); }
+			main_context.near_miss = &near_miss_file;
 		}
 		if (effective)
 			std::cout << "Searching for MPFNs from effective 2^" << pow2 << " to 2^" << pow2end << ".\n" << std::flush;
@@ -4026,6 +4114,7 @@ struct search_unit {
 	std::string preamble;		// Output the main search produced on its way to this subtree
 	std::string output;		// Output of searching the subtree
 	std::string leaf_log;		// Its LeafLog lines
+	std::string near_miss;		// Its NearMissLog lines
 	search_stats stats;		// Statistics of searching the subtree
 	bool	done = false;
 	search_unit (const search_state &s) : state (s) {}
@@ -4092,9 +4181,10 @@ void search_state::run_subtree (
 
 	// Start this subtree's random stream at a position chosen by where the subtree is in the search tree
 	seed_stream (context.rs, two_power, search_powers, search_depth);
-	std::ostringstream leaf_log;
+	std::ostringstream leaf_log, near_miss;
 	context.out = &out;
 	if (main_context.leaf_log) context.leaf_log = &leaf_log;
+	if (main_context.near_miss) context.near_miss = &near_miss;
 	context.print_stats = FALSE;
 	ctx = &context;
 	thread_out = &out;
@@ -4106,6 +4196,7 @@ void search_state::run_subtree (
 
 	unit->output = out.str ();
 	unit->leaf_log = leaf_log.str ();
+	unit->near_miss = near_miss.str ();
 	unit->stats = context.stats;
 	thread_out = &std::cout;
 	ctx = NULL;
@@ -4159,6 +4250,7 @@ void parallelSearch (
 		search_unit *u = units[i].get ();
 		*saved_out << u->preamble << u->output << std::flush;
 		if (main_context.leaf_log) *main_context.leaf_log << u->leaf_log;
+		if (main_context.near_miss) *main_context.near_miss << u->near_miss;
 		commit_stats (st, u->stats, *saved_out);
 		units[i].reset ();
 	}
@@ -4266,7 +4358,7 @@ void bestFirstSearch (
 
 	// Run them, a chunk of leaves per task, and print each chunk's results in rank order
 	struct chunk_result {
-		std::string output, leaf_log;
+		std::string output, leaf_log, near_miss;
 		search_stats stats;
 		bool	done = false;
 	};
@@ -4280,9 +4372,10 @@ void bestFirstSearch (
 		workers.emplace_back ([&] {
 			for (size_t c; (c = next++) < nchunks; ) {
 				search_context context;
-				std::ostringstream out, leaf_log;
+				std::ostringstream out, leaf_log, near_miss;
 				context.out = &out;
 				if (main_context.leaf_log) context.leaf_log = &leaf_log;
+				if (main_context.near_miss) context.near_miss = &near_miss;
 				context.print_stats = FALSE;
 				thread_out = &out;
 				reset_sigma_chain_failure_reports ();
@@ -4296,6 +4389,7 @@ void bestFirstSearch (
 				std::lock_guard<std::mutex> guard (lock);
 				results[c].output = out.str ();
 				results[c].leaf_log = leaf_log.str ();
+				results[c].near_miss = near_miss.str ();
 				results[c].stats = context.stats;
 				results[c].done = true;
 				finished.notify_all ();
@@ -4309,9 +4403,11 @@ void bestFirstSearch (
 		}
 		*saved_out << results[c].output << std::flush;
 		if (main_context.leaf_log) *main_context.leaf_log << results[c].leaf_log;
+		if (main_context.near_miss) *main_context.near_miss << results[c].near_miss;
 		commit_stats (main_context.stats, results[c].stats, *saved_out);
 		results[c].output.clear ();
 		results[c].leaf_log.clear ();
+		results[c].near_miss.clear ();
 	}
 	for (auto &w : workers) w.join ();
 }
