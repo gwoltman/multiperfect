@@ -135,6 +135,14 @@
 #include <iostream>
 #include <map>
 #include <iterator>
+#include <atomic>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
 #include "emmintrin.h"
 #include "xmmintrin.h"
 #include "smmintrin.h"
@@ -254,6 +262,8 @@ int	HYPERPOWER_TRIGGER_VAL = 0;
 int	HYPER_SCORING_THRESHOLD = 1;
 int	MAX_WORSE_SCORE = 4;
 int	ONLY_POW3 = 0;
+int	THREADS = 1;			// Threads searching in parallel; 1 is the original sequential search
+int	SPLIT_DEPTH = 5;		// With THREADS > 1, each node at this search depth is a separate unit of work
 
 uint64_t SCORE_MASK;			// Mask used to remove search primes and hyperpower from score_it
 
@@ -471,6 +481,9 @@ void refindMpfnDatabase ();
 void chartMpfnDatabase ();
 void readSubstitutionDatabase ();
 void searchForMpfn (int);
+class search_state;
+struct search_unit;
+void parallelSearch (search_state &, int);
 void sigma_chain_failure (int, int);
 int isprime (int);
 void add_to_list (short);
@@ -1219,6 +1232,9 @@ public:
 	bool traverse (int floor = 0, int leaf_depth = SEARCH_DEPTH);
 	void print_progress ();
 
+	// Search the subtree below this node with a fresh context, saving the results in unit (see parallelSearch)
+	void run_subtree (search_unit *unit, int two_power);
+
 	// Test the heuristics.  TRUE means we should test this candidate.
 	bool test_heuristics (bool prepped_for_search = FALSE);
 	int min_heuristic_power ();
@@ -1288,7 +1304,9 @@ private:
 	small_prime_powers net_powers[MAX_SEARCH_DEPTH+1];	// The net powers, one for each level of the search tree
 	//std::map<ID,char> saved_medium_powers_above_one;	// Copy of the medium powers greater than one
 	int	search_depth;				// How far down the search depth tree we've descended
+public:
 	search_context *ctx;				// Random stream and statistics shared with other searches
+private:
 	int	conflicted;				// TRUE if last work_on_queue failed due to a loop
 };
 
@@ -1306,13 +1324,18 @@ static int BigListBufferSize = 0;
 // Utility Routines
 //
 
+// The last sigma chain failure reported on this thread (repeats are not reported)
+static thread_local int last_p = 0;
+static thread_local int last_pow = 0;
+
+// Forget which failure was last reported, so a unit of parallel work prints the same whichever thread runs it
+void reset_sigma_chain_failure_reports () { last_p = 0; last_pow = 0; }
+
 // Finding a sigma chain failed
 void sigma_chain_failure (
 	int	p,
 	int	pow)
 {
-static thread_local int last_p = 0;
-static thread_local int last_pow = 0;
 	if (quiet_sigma_chain_failure) return;
 	if (p == last_p && pow <= last_pow) return;
 	last_p = p;
@@ -2922,6 +2945,11 @@ int __cdecl main (int argc, char *argv[])
 	HYPERPOWER_TRIGGER_VAL = IniGetInt (INI_FILE, "HyperpowerTrigger", 0);
 	RANDOM_SEED = IniGetInt (INI_FILE, "RandomSeed", 0);
 	STATS = IniGetInt (INI_FILE, "Stats", 10000);
+	THREADS = IniGetInt (INI_FILE, "Threads", 1);
+	if (THREADS < 1) THREADS = 1;
+	SPLIT_DEPTH = IniGetInt (INI_FILE, "SplitDepth", SPLIT_DEPTH);
+	if (SPLIT_DEPTH > SEARCH_DEPTH - 1) SPLIT_DEPTH = SEARCH_DEPTH - 1;
+	if (SPLIT_DEPTH < 1) THREADS = 1;		// Nothing to split
 	if (refinding) {
 		SUBST_MIN = 4;
 		SUBST_MAX = 13;
@@ -2983,6 +3011,7 @@ int __cdecl main (int argc, char *argv[])
 		std::cout << "Conflict check count is " << CONFLICT_CHECK_COUNT << "\n";
 		std::cout << "Num small primes is " << NUM_SMALL_PRIMES << ".\n";
 		std::cout << "Num wac-a-mole primes is " << WAC_A_MOLE_LIMIT << ".\n";
+		if (THREADS > 1) std::cout << "Using " << THREADS << " threads, splitting the search tree at depth " << SPLIT_DEPTH << ".\n";
 		if (HYPERPOWER) {
 			std::cout << "Hyperpower is " << HYPERPOWER << '^';
 			if (HYPERPOWER_VAL) std::cout << HYPERPOWER_VAL;
@@ -3692,7 +3721,134 @@ void searchForMpfn (int two_power)
 
 // Finish the search process by seeing if this results in a mpfn
 
+	if (THREADS > 1) {
+		parallelSearch (ss, two_power);
+		return;
+	}
 	while (ss.traverse ()) {
 		ss.finish_search ();
 	}
+}
+
+// One subtree of the search, run on a worker thread.  The results are a function of the subtree alone, so the
+// output does not depend on the number of threads or on which thread runs it.
+struct search_unit {
+	search_state state;		// Positioned at the subtree root, at depth SPLIT_DEPTH
+	std::string preamble;		// Output the main search produced on its way to this subtree
+	std::string output;		// Output of searching the subtree
+	search_stats stats;		// Statistics of searching the subtree
+	bool	done = false;
+	search_unit (const search_state &s) : state (s) {}
+};
+
+// Mix the subtree's position into a 64-bit hash (splitmix64)
+static uint64_t mix64 (uint64_t x)
+{
+	x += 0x9E3779B97F4A7C15ULL;
+	x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+	x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+	return (x ^ (x >> 31));
+}
+
+void search_state::run_subtree (
+	search_unit *unit,
+	int	two_power)
+{
+	search_context context;
+	std::ostringstream out;
+	uint64_t h;
+	int	i;
+
+	// Start this subtree's random stream at a position chosen by where the subtree is in the search tree
+	h = mix64 (RANDOM_SEED ^ ((uint64_t) two_power << 32));
+	for (i = 1; i <= search_depth; i++) h = mix64 (h ^ (uint64_t) search_powers[i]);
+	context.rs.randoms_index = (unsigned int) (h & 2047);
+	context.rs.randoms255_index = (unsigned int) ((h >> 16) & 2047);
+	context.out = &out;
+	context.print_stats = FALSE;
+	ctx = &context;
+	thread_out = &out;
+	reset_sigma_chain_failure_reports ();
+
+	int floor = search_depth;
+	print_progress ();
+	while (traverse (floor, SEARCH_DEPTH)) finish_search ();
+
+	unit->output = out.str ();
+	unit->stats = context.stats;
+	thread_out = &std::cout;
+	ctx = NULL;
+}
+
+// Search the tree below ss (positioned at a power of two) using THREADS worker threads.  The main thread lists the
+// subtrees at depth SPLIT_DEPTH, the workers search them, and the main thread prints each subtree's output in tree
+// order as soon as it and all earlier subtrees are done.
+void parallelSearch (
+	search_state &ss,
+	int	two_power)
+{
+	std::vector<std::unique_ptr<search_unit>> units;
+	std::ostringstream enum_out;
+	std::ostream *saved_out = ss.ctx->out;
+
+	// List the subtrees, collecting the progress lines printed on the way to each one
+	ss.ctx->out = &enum_out;
+	while (ss.traverse (0, SPLIT_DEPTH)) {
+		units.push_back (std::unique_ptr<search_unit> (new search_unit (ss)));
+		units.back()->preamble = enum_out.str ();
+		enum_out.str ("");
+	}
+	ss.ctx->out = saved_out;
+
+	// Start the workers
+	std::mutex lock;
+	std::condition_variable finished;
+	std::atomic<size_t> next (0);
+	std::vector<std::thread> workers;
+	for (int t = 0; t < THREADS; t++) {
+		workers.emplace_back ([&] {
+			for ( ; ; ) {
+				size_t i = next++;
+				if (i >= units.size ()) break;
+				units[i]->state.run_subtree (units[i].get (), two_power);
+				std::lock_guard<std::mutex> guard (lock);
+				units[i]->done = true;
+				finished.notify_all ();
+			}
+		});
+	}
+
+	// Print results in order, combining the statistics into the usual stats line every STATS calls of finish_search
+	search_stats &st = main_context.stats;
+	for (size_t i = 0; i < units.size (); i++) {
+		{
+			std::unique_lock<std::mutex> guard (lock);
+			finished.wait (guard, [&] { return units[i]->done; });
+		}
+		search_unit *u = units[i].get ();
+		*saved_out << u->preamble << u->output << std::flush;
+		st.winners += u->stats.winners;
+		st.subst_winners += u->stats.subst_winners;
+		st.losers += u->stats.losers;
+		st.total_good += u->stats.total_good;
+		st.statscount += u->stats.statscount;
+		st.good += u->stats.good;
+		st.loop_free += u->stats.loop_free;
+		st.pow2 += u->stats.pow2;
+		st.badin += u->stats.badin;
+		st.delooped += u->stats.delooped;
+		st.woq_calls += u->stats.woq_calls;
+		st.woq_did_work += u->stats.woq_did_work;
+		if (STATS != 0 && st.statscount >= STATS) {
+			*saved_out << "Good: " << st.loop_free << " / " << st.good;
+			if (SEARCH_LOOPS && st.badin > 0) *saved_out << ", delooped: " << st.delooped << " / " << st.badin;
+			*saved_out << ", big conflicts: " << st.woq_did_work << " / " << st.woq_calls;
+			*saved_out << ", avgpow2 = " << ((unsigned long) (-st.pow2 / st.statscount * 100.0)) / 100.0 << '\n' << std::flush;
+			st.statscount = st.good = st.loop_free = st.badin = st.delooped = st.woq_calls = st.woq_did_work = 0;
+			st.pow2 = 0.0;
+		}
+		units[i].reset ();
+	}
+	*saved_out << enum_out.str () << std::flush;
+	for (auto &w : workers) w.join ();
 }

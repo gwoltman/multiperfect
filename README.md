@@ -50,6 +50,15 @@ mpfn -r           # try to re-find every known MPFN (measures search quality)
 small primes and their bit layout are still compile-time constants in
 `src/mpfn/mpfn.cpp`.
 
+`Threads=N` in `mpfn.ini` runs the search on N worker threads (default 1, the
+original sequential search). Each node of the search tree at depth `SplitDepth`
+(default 5, capped below `SearchDepth`) is a separate unit of work with its own
+random stream, and output is printed in tree order. With a fixed `RandomSeed`
+the output depends on `SplitDepth` but not on the number of threads; it differs
+from the sequential search, whose random stream runs through the whole tree.
+On a 16-core/32-thread Ryzen 9 9955HX, `Threads=32` searches about 19× faster
+than one thread. `Threads` affects searches only, not `-v` or `-r`.
+
 ## Data
 
 | File | Contents |

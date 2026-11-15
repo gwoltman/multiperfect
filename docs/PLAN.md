@@ -151,7 +151,13 @@ Baseline (MSVC 14.44 /O2 /arch:AVX2, this machine):
     `tools/check_chains.py` already fails on any Big prime that appears under two bases.
 
 **Phase 2 — performance**
-* Multithreading: each search-tree leaf is independent → split the tree across 32 threads sharing the read-only chain DB. Expected ~20×+ on this box; dwarfs any micro-optimization.
+* ✅ Multithreading: `Threads=N`, `SplitDepth=D` (default 5). The main thread lists the subtrees at depth D, workers
+  search them with their own `search_context` (random-stream start hashed from the subtree's position, buffered
+  output), and the main thread prints each subtree's output in tree order, combining stats lines. Output is
+  independent of the thread count (goldens: 2 vs 7 and 3 vs 16 threads must match). ASan clean.
+  Measured on a bounded 2^373·3^107 run (99.8 s on one thread, ~2 s of it loading the databases):
+  16 threads/split 4: 10.5 s; 32 threads/split 4: 9.0 s; 32 threads/split 5: 7.0 s ≈ **19× on the search itself**.
+  Remaining: refind (-r) is still sequential; it could split by known MPFN the same way.
 * `work_on_queue`: replace per-call `std::map` rebuild with an incremental dense medium-power count array (IDs are already dense).
 * small_prime_powers as 2×AVX-512 (12 words) ops; branchless scoring.
 * Profile-guided after that.

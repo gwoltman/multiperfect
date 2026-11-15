@@ -65,6 +65,13 @@ CASES = {
     # Every search-tree leaf of 2^373 * 3^107 under tight pruning (~2850 wac-a-mole runs).
     "search_high": [dict(prog="mpfn", args=["373", "373"], ini=HIGH_INI, data=MPFN_DATA,
                          golden="search_high.txt.gz")],
+    # The same two searches on worker threads.  Each pair must match one golden: the output may depend
+    # on SplitDepth and the seed, but never on the number of threads.
+    **{f"search_par_t{t}": [dict(prog="mpfn", args=["61", "70"],
+                                 ini=PRODUCTION_INI + f"Stats=500\nThreads={t}\n",
+                                 data=MPFN_DATA, golden="search_par.txt.gz")] for t in (2, 7)},
+    **{f"search_high_par_t{t}": [dict(prog="mpfn", args=["373", "373"], ini=HIGH_INI + f"Threads={t}\n",
+                                      data=MPFN_DATA, golden="search_high_par.txt.gz")] for t in (3, 16)},
     # Sigma chain builder.  data/chains168.db must be exactly what it produces.
     "chainbuild": [
         dict(prog="massage", args=[], data=["chains"], stdout="chains.tmp",
@@ -75,11 +82,13 @@ CASES = {
 }
 
 DATE_RE = re.compile(r"\|\d{4}-\d{2}-\d{2}\|")
+# Parallel output must not depend on the thread count, so cases with different counts share a golden
+THREADS_RE = re.compile(r"(?m)^Using \d+ threads")
 
 
 def normalize(text):
     text = text.replace("\r\n", "\n")
-    return DATE_RE.sub("|DATE|", text)
+    return THREADS_RE.sub("Using N threads", DATE_RE.sub("|DATE|", text))
 
 
 def run_step(step, bin_dir, work, timeout):
