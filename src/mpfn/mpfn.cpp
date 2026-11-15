@@ -201,7 +201,8 @@ using std::strstream;
 // #defines
 //
 
-#define SEARCH_DEPTH			8
+#define MAX_SEARCH_DEPTH		8		// Search depth is set at run time (SearchDepth in mpfn.ini); the prime ID
+						// ordering of the packed small-prime layout only works up to 8
 #define NUM_SMALL_PRIMES		168
 #define WAC_A_MOLE_LIMIT		43		// Cannot exceed NUM_SMALL_PRIMES
 #define NUM_WAC_A_MOLE_PRIMES		(WAC_A_MOLE_LIMIT-SEARCH_DEPTH-1)
@@ -213,6 +214,8 @@ using std::strstream;
 #define NUM_WAC_A_MOLE_WORDS		((WAC_A_MOLE_LIMIT+24)/16)
 #define NUM_SEMIS_PER_BLOCK		16
 
+int	SEARCH_DEPTH = 8;		// Number of small primes after 2 searched exhaustively (1..MAX_SEARCH_DEPTH)
+
 #define MAX_PRIME_DATABASE_SIZE		5000
 #define PRIME_DATABASE_SIZE		prime_database.get_num_ids()
 #define BIG_PRIME_DATABASE_SIZE		30000
@@ -222,8 +225,8 @@ using std::strstream;
 #define SUBST_HASH_SIZE			32768
 //#define NET_POWER_STATS					// Output stats on min/max net powers
 
-float	HSEARCH_LO[SEARCH_DEPTH];
-float	HSEARCH_HI[SEARCH_DEPTH];
+float	HSEARCH_LO[MAX_SEARCH_DEPTH];
+float	HSEARCH_HI[MAX_SEARCH_DEPTH];
 int	HEURISTICS_BEFORE_PREP = FALSE;
 int	STRATEGY = 1;
 int	SEMI_SETTLE_COUNT = 3;
@@ -514,7 +517,7 @@ unsigned int randoms_index = 0;
 uint8_t randoms255[2048+NUM_SMALL_PRIMES];
 unsigned int randoms255_index = 0;
 void init_randoms () {
-	unsigned char semismall[NUM_LINEAR_SMALL_PRIMES];
+	unsigned char semismall[NUM_SMALL_PRIMES];
 	int	i, j, k;
 	rng_seed (RANDOM_SEED ? RANDOM_SEED : (unsigned int) time (NULL));
 	j = 0;
@@ -572,7 +575,7 @@ struct subst_part {
 struct subst {
 	SPTR	next;
 	unsigned char num_powers;
-	char	differences[SEARCH_DEPTH+1];
+	char	differences[MAX_SEARCH_DEPTH+1];
 	struct subst_part x[1];
 };
 
@@ -782,11 +785,7 @@ public:
 	void score_it (small_prime_powers *s) {
 		uint64_t  tmp;
 
-#if SEARCH_DEPTH <= 5
 		tmp = isgeneralized0x7F (s->c.Power64[0], 0x0101010000000000ULL, 0x8080800000000000ULL);
-#else
-		tmp = 0;
-#endif
 		tmp += isgeneralized0x7F (s->c.Power64[1], 0x0410408104104081ULL, 0x8208204082082040ULL) << 3;
 #if NUM_WAC_A_MOLE_WORDS >= 3
 		tmp += isgeneralized0x7F (s->c.Power64[2], 0x0842104108421041ULL, 0x8421082084210820ULL) << 13;
@@ -814,19 +813,18 @@ public:
 		score = num_needing_work;
 
 		// Adjust the score for search powers that are out of whack for generating an MPFN.
-#if SEARCH_DEPTH == 3
-		score += abs(s->get(3)) * 6;				// Reward prime 7 close to zero
-#elif SEARCH_DEPTH == 4
-		score += abs(s->get(3)) * 4 + abs(s->get(4)) * 8;	// Reward prime 7,11 close to zero
-#elif SEARCH_DEPTH == 5
-		score += abs(s->get(3)) * 4 + (abs(s->get(4)) + abs(s->get(5))) * 8;		// Reward primes 7,11,13 close to zero
-#elif SEARCH_DEPTH == 6
-		score += abs(s->get(3)) * 2 + (abs(s->get(4)) + abs(s->get(5))) * 4 + abs(s->get(6)) * 8; // Reward primes 7,11,13,17 close to zero
-#elif SEARCH_DEPTH >= 7
-		score += abs(s->get(3)) * 2 + (abs(s->get(4)) + abs(s->get(5))) * 4 + (abs(s->get(6)) + abs(s->get(7))) * 8; // Reward primes 7,11,13,17,19 close to zero
-#elif SEARCH_DEPTH >= 8
-		score += abs(s->get(3)) * 2 + (abs(s->get(4)) + abs(s->get(5))) * 4 + (abs(s->get(6)) + abs(s->get(7)) + abs(s->get(8))) * 8; // Reward primes 7,11,13,17,19,23 close to zero
-#endif
+		// Depth 8 deliberately uses the depth-7 weights: the original #if chain tested ">= 7" before ">= 8",
+		// so prime 23 was never weighted.  Kept for identical results; see docs/PLAN.md.
+		if (SEARCH_DEPTH == 3)
+			score += abs(s->get(3)) * 6;				// Reward prime 7 close to zero
+		else if (SEARCH_DEPTH == 4)
+			score += abs(s->get(3)) * 4 + abs(s->get(4)) * 8;	// Reward prime 7,11 close to zero
+		else if (SEARCH_DEPTH == 5)
+			score += abs(s->get(3)) * 4 + (abs(s->get(4)) + abs(s->get(5))) * 8;		// Reward primes 7,11,13 close to zero
+		else if (SEARCH_DEPTH == 6)
+			score += abs(s->get(3)) * 2 + (abs(s->get(4)) + abs(s->get(5))) * 4 + abs(s->get(6)) * 8; // Reward primes 7,11,13,17 close to zero
+		else if (SEARCH_DEPTH >= 7)
+			score += abs(s->get(3)) * 2 + (abs(s->get(4)) + abs(s->get(5))) * 4 + (abs(s->get(6)) + abs(s->get(7))) * 8; // Reward primes 7,11,13,17,19 close to zero
 
 		// If we've jacked up the power of one exponent (HYPERPOWER), then give
 		// extra weight to how far out of balance this exponent is.  But once we
@@ -1250,13 +1248,13 @@ public:
 
 private:
 	// The powers of the primes whose sigma chains have been added to the current result.
-	int	search_powers[SEARCH_DEPTH+1];		// Smallest powers
+	int	search_powers[MAX_SEARCH_DEPTH+1];		// Smallest powers
 	unsigned char small_powers[NUM_SMALL_PRIMES];	// Powers for wac-a-mole and semi-small primes
 	std::map<ID,char> medium_powers_above_one;	// We assume medium powers are zero or one.  These are the exceptions.
 
 	// The powers produced by the added sigma chains.  We track the difference between the power of added sigma chains and
 	// the powers produced by those sigma chains.  Snapshots of the "net" sigma chains are kept as we descend the search_depth primes.
-	small_prime_powers net_powers[SEARCH_DEPTH+1];	// The net powers, one for each level of the search tree
+	small_prime_powers net_powers[MAX_SEARCH_DEPTH+1];	// The net powers, one for each level of the search tree
 	//std::map<ID,char> saved_medium_powers_above_one;	// Copy of the medium powers greater than one
 	int	search_depth;				// How far down the search depth tree we've descended
 	int	conflicted;				// TRUE if last work_on_queue failed due to a loop
@@ -1475,7 +1473,6 @@ prime_database::prime_database ()
 	memset (Map, 0xFF, 8192 * sizeof (ID));
 	forced_add (2);
 	// Very compressed small primes are not stored in the small prime powers array in linear order (but IDs need to be linear)
-	if (SEARCH_DEPTH > 8) { std::cout << "VERY_COMPRESSED_SMALL_PRIMES incompatible with SEARCH_DEPTH > 8 due to reordered primes\n"; exit (1); }
 	for (p = 3; p <= 23; p += 2) { if (! isprime (p)) continue; forced_add (p); }
 	for (p = 37; p <= 43; p += 2) { if (! isprime (p)) continue; forced_add (p); }
 	for (p = 29; p <= 31; p += 2) { if (! isprime (p)) continue; forced_add (p); }
@@ -2525,7 +2522,7 @@ static	int	delooped = 0;
 
 		// Creating the differences (mpfn minus non-winner)
 		ID	i, max_id;
-		int	power, diffs[SEARCH_DEPTH+1];
+		int	power, diffs[MAX_SEARCH_DEPTH+1];
 		std::strstream line3;
 		int	multiplier = (line1_less_than_line2 ? 1 : -1);
 		power = net_powers[SEARCH_DEPTH].get2();
@@ -3224,6 +3221,11 @@ int __cdecl main (int argc, char *argv[])
 
 // Get the options
 
+	SEARCH_DEPTH = IniGetInt (INI_FILE, "SearchDepth", SEARCH_DEPTH);
+	if (SEARCH_DEPTH < 1 || SEARCH_DEPTH > MAX_SEARCH_DEPTH) {
+		std::cout << "SearchDepth must be between 1 and " << MAX_SEARCH_DEPTH << "\n";
+		return (1);
+	}
 	STRATEGY = IniGetInt (INI_FILE, "Strategy", 1);
 	HEURISTICS_BEFORE_PREP = IniGetInt (INI_FILE, "EarlyHeuristics", 1);
 	IniGetString (INI_FILE, "DefaultPrune", buf, sizeof (buf), "2.0");

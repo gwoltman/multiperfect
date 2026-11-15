@@ -45,8 +45,10 @@ mpfn -v           # verify every MPFN in mpfn.srt
 mpfn -r           # try to re-find every known MPFN (measures search quality)
 ```
 
-Search depth, number of small primes and the bit layout are still compile-time
-constants in `src/mpfn/mpfn.cpp`; making them runtime options is phase 1 of the plan.
+`SearchDepth` in `mpfn.ini` sets how many primes after 2 are searched exhaustively
+(1 to 8, default 8; `PruneN` gives the pruning width at level N). The number of
+small primes and their bit layout are still compile-time constants in
+`src/mpfn/mpfn.cpp`.
 
 ## Data
 

@@ -117,6 +117,8 @@ Baseline (MSVC 14.44 /O2 /arch:AVX2, this machine):
 * ✅ Dead configurations removed (849 lines): USE_POWER64/256, COMPRESSED_SMALL_PRIMES and the 8-bit
   layout, SSE_SCORING, TRY_LARGER_POWER_FIRST, FLTCHK, COUNT_SUBST, DEPTH_TESTING, VALIDATE_SUBSTITUTIONS,
   full_search, TIMERS (timers.c was never in the repo — use a real profiler). NET_POWER_STATS kept.
+* ✅ `SearchDepth` is a runtime ini option (1..8); output is byte-identical to builds compiled at depths 8, 6
+  and 4. The depth-8 scoring quirk (prime 23 never weighted) is preserved on purpose.
 * Search depth: practical range is ≤ 6 (≤ 8 at most); the time is in wac-a-mole, so the
   traverse/pruning code only needs to be clear, not fast.
 * Runtime config: command line + ini for SEARCH_DEPTH, strategy, prune table, settle counts, data paths. SEARCH_DEPTH becomes a runtime value ≤ a compiled max; the small-prime bit layout is generated from a table instead of hand-coded constants.
