@@ -264,6 +264,8 @@ int	HYPERPOWER_TRIGGER_VAL = 0;
 int	HYPER_SCORING_THRESHOLD = 1;
 int	MAX_WORSE_SCORE = 4;
 int	ONLY_POW3 = 0;
+float	HEURISTIC_WINDOW = 2.0f;	// Extra std deviations beyond PruneN when choosing which powers of the next search prime to try.
+				// They are tried before their sigma chain is added, so the chain can move a power into or out of range.
 int	COUNT_LEAVES = 0;		// Only count the search-tree leaves that survive pruning (to measure pruning)
 int	THREADS = 1;			// Threads searching in parallel; 1 is the original sequential search
 int	SPLIT_DEPTH = 5;		// With THREADS > 1, each node at this search depth is a separate unit of work
@@ -2310,7 +2312,7 @@ int search_state::min_heuristic_power ()
 
 	p = search_depth;
 	heuristic_stats (search_depth, p, pow2, &avg, &stdev);
-	stdev_lo = (HSEARCH_LO[search_depth-1] + 2.0f) * stdev;	// (Prune_multiplier_low + 2) * std deviation
+	stdev_lo = (HSEARCH_LO[search_depth-1] + HEURISTIC_WINDOW) * stdev;	// (Prune_multiplier_low + window margin) * std deviation
 	// Mininum power is fewest number of p's we expect to generate plus the number of p's we already have
 	min_power = (int) ((float) pow2 * (avg - stdev_lo)) + net_powers[search_depth-1].getPower(p);
 	if (min_power < 0) min_power = 0;
@@ -2328,7 +2330,7 @@ int search_state::max_heuristic_power () {
 
 	p = search_depth;
 	heuristic_stats (search_depth, p, pow2, &avg, &stdev);
-	stdev_hi = (HSEARCH_HI[search_depth-1] + 2.0f) * stdev;	// (Prune_multiplier_hi + 2) * std deviation
+	stdev_hi = (HSEARCH_HI[search_depth-1] + HEURISTIC_WINDOW) * stdev;	// (Prune_multiplier_hi + window margin) * std deviation
 	// Maxinum power is maximum number of p's we expect to generate minus the number of p's we already have
 	max_power = (int) ((float) pow2 * (avg + stdev_hi)) - net_powers[search_depth-1].getPower(p);
 	return (max_power);
@@ -3025,6 +3027,7 @@ int __cdecl main (int argc, char *argv[])
 	HYPERPOWER_TRIGGER_VAL = IniGetInt (INI_FILE, "HyperpowerTrigger", 0);
 	RANDOM_SEED = IniGetInt (INI_FILE, "RandomSeed", 0);
 	STATS = IniGetInt (INI_FILE, "Stats", 10000);
+	{ char buf3[20]; IniGetString (INI_FILE, "HeuristicWindow", buf3, sizeof (buf3), "2.0"); HEURISTIC_WINDOW = (float) atof (buf3); }
 	COUNT_LEAVES = IniGetInt (INI_FILE, "CountLeaves", 0);
 	THREADS = IniGetInt (INI_FILE, "Threads", 1);
 	if (THREADS < 1) THREADS = 1;
@@ -3254,6 +3257,7 @@ void readSigmaChainsDatabase ()
 {
 	ID	id;
 	std::ifstream f ("chains" STRINGIFY(NUM_SMALL_PRIMES) ".db");
+	if (!f) { std::cout << "\nCannot open " "chains" STRINGIFY(NUM_SMALL_PRIMES) ".db" "\n"; exit (1); }
 
 // Construct a new sigma chain object
 
@@ -3385,6 +3389,7 @@ void readSubstitutionDatabase ()
 {
 	int	num_substs = 0;
 	std::ifstream f ("subst.db");
+	if (!f) { std::cout << "\nCannot open subst.db\n"; exit (1); }
 	ID	primes[200];
 	int16_t pow1[200];
 	int16_t pow2[200];
@@ -3589,6 +3594,7 @@ void verifyMpfnDatabase ()
 	int	total;
 
 	std::ifstream f ("mpfn.srt");
+	if (!f) { std::cout << "Cannot open mpfn.srt\n"; exit (1); }
 
 // Loop until entire database is processed
 
@@ -3649,6 +3655,7 @@ void refindMpfnDatabase ()
 {
 	int	count = 0, pruned = 0, looped = 0;
 	std::ifstream f ("mpfn.srt");
+	if (!f) { std::cout << "Cannot open mpfn.srt\n"; exit (1); }
 
 // Loop until entire database is processed
 
@@ -3773,6 +3780,7 @@ void chartMpfnDatabase ()
 		std::cout << "Working on: " << x << '\n' << std::flush;
 
 	std::ifstream f ("mpfn.srt");
+	if (!f) { std::cout << "Cannot open mpfn.srt\n"; exit (1); }
 
 // Open output file
 
