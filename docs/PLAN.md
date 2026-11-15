@@ -170,6 +170,34 @@ Baseline (MSVC 14.44 /O2 /arch:AVX2, this machine):
   Each call is already lean (~400 cycles), so the gain has to come from calling it less — algorithm work.
 
 **Phase 3 — algorithm** (measured against refind rates on the known database)
+
+Measurement tools:
+* `tools/bench_refind.py` — `mpfn -r` over N seeds in parallel; share of known MPFNs re-found per band of 2^k,
+  mean ± sd. `--set Key=Value` overrides ini settings.
+* `tools/heuristic_stats.py` — recomputes what `test_heuristics` sees for every known MPFN (net powers after the
+  2, 3, 5, … chains) and the z-score against the current AVERAGES/STDEVS tables, per prime, depth and 2^k band.
+
+Findings (Nov 2026, 5880 known MPFNs, 8 seeds):
+* Wac-a-mole success decays with 2^k (pruning disabled, i.e. given the right search powers):
+  98% below 2^100, 88% 2^100-149, 74% 2^150-199, 71% 2^200-299, **67% above 2^300**.
+* Production ini prunes 92% of known MPFNs at depth 8 (79% at depth 6) — the intended cost trade-off.
+* Pruning tables are miscalibrated (good calibration: z mean 0, sd 1 in every band):
+  - prime 13: z sd 0.08-0.25 for pow2 >= 100 — its stdev is ~10× too wide (the `0.2301245` typo plus the clamp at
+    pow2 = 125), so pruning on 13 is effectively off for large searches;
+  - other primes: z sd falls to 0.5-0.8 above 2^150 (the tables stop at pow2 = 125 while the real spread keeps
+    shrinking), so a given PruneN keeps far more of the tree than intended;
+  - z means of -0.2 to -0.5 at large 2^k (and -0.7 for 5 and 23 below 2^50): the bands are off-centre.
+* Wac-a-mole knobs at 2^300+ (refind recall): SettleCount 3000 → 6000 → 12000 gives 67% → 75% → 79%, but on a real
+  bounded 2^373 search it costs 1.7× / 3.0× the time while MPFN recall per leaf rises only 1.12× / 1.18×, so MPFNs
+  per hour fall: keep 3000. Strategy 2 vs 4, ConflictCheckCount, FirstBestTrials, SemiSettleCount: within noise;
+  MaxWorseScore 20 and MustFixSelf=1 are worse. Extra settle time mostly finds states where the non-search primes
+  balance but the search primes (3..23) do not — the gain has to come from reaching balance in fewer steps or from
+  steering the search primes, not from searching longer.
+
+Next steps:
+* Pruning refit: a leaf-count mode (traverse only) to measure tree size, then tables fitted from mpfn.db
+  (mean and sd per prime as a function of pow2, no clamp at 125, possibly per depth), compared at equal tree size
+  by how many known MPFNs survive pruning.
 * Refit pruning stats from the 5880-entry mpfn.db, including pow2 > 125, and model in terms of more than pow2.
 * Local search upgrades: tabu list / no-revisit hash (your idea 44), restarts, simulated-annealing acceptance instead of fixed first-better-of-3.
 * For large 2^k, hand the near-balanced residual to an exact solver: choose exponent e_p per prime so Σ v_q(σ(p^e_p)) = e_q — a small integer CSP that CP-SAT/ILP can often close where random walk stalls.
