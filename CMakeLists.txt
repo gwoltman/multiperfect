@@ -25,6 +25,12 @@ add_executable(mpfn src/mpfn/mpfn.cpp)
 target_include_directories(mpfn PRIVATE src/mpfn)
 target_compile_options(mpfn PRIVATE ${MPFN_FLAGS})
 target_compile_definitions(mpfn PRIVATE ${MPFN_DEFS})
+# Link-time optimization (/GL /LTCG, -flto): about 1.2x faster search with MSVC
+include(CheckIPOSupported)
+check_ipo_supported(RESULT MPFN_IPO OUTPUT MPFN_IPO_ERROR)
+if(MPFN_IPO)
+  set_property(TARGET mpfn PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+endif()
 
 # Sigma chain database builder: chains -> massage -> chains.tmp -> massage1 -> chainsNNN.db
 add_executable(massage src/chainbuild/massage.cpp)

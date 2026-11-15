@@ -158,9 +158,16 @@ Baseline (MSVC 14.44 /O2 /arch:AVX2, this machine):
   Measured on a bounded 2^373·3^107 run (99.8 s on one thread, ~2 s of it loading the databases):
   16 threads/split 4: 10.5 s; 32 threads/split 4: 9.0 s; 32 threads/split 5: 7.0 s ≈ **19× on the search itself**.
   Remaining: refind (-r) is still sequential; it could split by known MPFN the same way.
-* `work_on_queue`: replace per-call `std::map` rebuild with an incremental dense medium-power count array (IDs are already dense).
-* small_prime_powers as 2×AVX-512 (12 words) ops; branchless scoring.
-* Profile-guided after that.
+* Profile (scoped `__rdtsc` timers in a scratch build), production ini at 2^399, depth 8, before any tuning:
+  work_on_queue 42%, work_on_semis 32%, traverse 12% (pruned-node walking plus each leaf's first work_on_queue),
+  score_it 3%, substitutions ~0%.
+* ✅ `work_on_queue`: thread-local dense count array + touched-ID bitset instead of a per-call `std::map`
+  rebuild; the walk reproduces the map's reverse-iterator semantics exactly. ~3× faster per call.
+* ✅ Link-time optimization (`/GL /LTCG`): ~1.2×. AVX-512 (`/arch:AVX512`) was not faster than AVX2.
+* Result: single-thread search ~2.3× faster; with 32 threads the bounded 2^373 run is 4.3 s versus 99.8 s for the
+  original single-threaded code (~40× on the search). Startup (~1.9 s, parsing the databases) now dominates short runs.
+* Now on top: work_on_semis (~47%), ~10,800 calls per finish_search (one per wac-a-mole trial, then a few chain swaps).
+  Each call is already lean (~400 cycles), so the gain has to come from calling it less — algorithm work.
 
 **Phase 3 — algorithm** (measured against refind rates on the known database)
 * Refit pruning stats from the 5880-entry mpfn.db, including pow2 > 125, and model in terms of more than pow2.
