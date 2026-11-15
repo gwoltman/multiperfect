@@ -270,6 +270,8 @@ float	HEURISTIC_WINDOW = 2.0f;	// Extra std deviations beyond PruneN when choosi
 int	BEST_FIRST = 0;			// Collect each 2^k's leaves, rank them, and run wac-a-mole on the most promising first
 float	BEST_FIRST_FRACTION = 1.0f;	// ... running only this fraction of them (the best ranked)
 char	LEAF_LOG[260] = {0};		// If set, write one CSV line per wac-a-mole run to this file
+int	SEARCH_WEIGHTS[MAX_SEARCH_DEPTH+1] = {0};	// SearchWeights: score weight of each search prime's imbalance
+int	CUSTOM_SEARCH_WEIGHTS = FALSE;	// ... if set; otherwise the original weights for the search depth
 int	COUNT_LEAVES = 0;		// Only count the search-tree leaves that survive pruning (to measure pruning)
 int	THREADS = 1;			// Threads searching in parallel; 1 is the original sequential search
 int	SPLIT_DEPTH = 5;		// With THREADS > 1, each node at this search depth is a separate unit of work
@@ -917,7 +919,9 @@ public:
 		// Adjust the score for search powers that are out of whack for generating an MPFN.
 		// Depth 8 deliberately uses the depth-7 weights: the original #if chain tested ">= 7" before ">= 8",
 		// so prime 23 was never weighted.  Kept for identical results; see docs/PLAN.md.
-		if (SEARCH_DEPTH == 3)
+		if (CUSTOM_SEARCH_WEIGHTS)
+			for (int p = 1; p <= SEARCH_DEPTH; p++) score += abs (s->get (p)) * SEARCH_WEIGHTS[p];
+		else if (SEARCH_DEPTH == 3)
 			score += abs(s->get(3)) * 6;				// Reward prime 7 close to zero
 		else if (SEARCH_DEPTH == 4)
 			score += abs(s->get(3)) * 4 + abs(s->get(4)) * 8;	// Reward prime 7,11 close to zero
@@ -3105,6 +3109,19 @@ int __cdecl main (int argc, char *argv[])
 	RANDOM_SEED = IniGetInt (INI_FILE, "RandomSeed", 0);
 	STATS = IniGetInt (INI_FILE, "Stats", 10000);
 	{ char buf3[20]; IniGetString (INI_FILE, "HeuristicWindow", buf3, sizeof (buf3), "2.0"); HEURISTIC_WINDOW = (float) atof (buf3); }
+	{	// SearchWeights=w3,w5,w7,... : one weight per search prime, replacing the built-in schedule
+		char	weights[200];
+		IniGetString (INI_FILE, "SearchWeights", weights, sizeof (weights), "");
+		if (weights[0]) {
+			char	*q = weights;
+			CUSTOM_SEARCH_WEIGHTS = TRUE;
+			for (int p = 1; p <= MAX_SEARCH_DEPTH && *q; p++) {
+				SEARCH_WEIGHTS[p] = atoi (q);
+				while (*q && *q != ',') q++;
+				if (*q == ',') q++;
+			}
+		}
+	}
 	COUNT_LEAVES = IniGetInt (INI_FILE, "CountLeaves", 0);
 	IniGetString (INI_FILE, "LeafLog", LEAF_LOG, sizeof (LEAF_LOG), "");
 	BEST_FIRST = IniGetInt (INI_FILE, "BestFirst", 0);
