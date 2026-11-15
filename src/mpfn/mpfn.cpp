@@ -139,6 +139,7 @@
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <iomanip>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -525,6 +526,8 @@ void searchForMpfn (int);
 class search_state;
 struct search_unit;
 void parallelSearch (search_state &, int);
+struct search_stats;
+void printSearchSummary (const std::string &, const search_stats &, const search_stats &);
 void sigma_chain_failure (int, int);
 int isprime (int);
 void add_to_list (short);
@@ -577,6 +580,8 @@ struct search_stats {
 	int	subst_winners = 0;		// MPFNs found by substitution
 	int	losers = 0;			// finish_search calls that could not balance the small and medium powers
 	int	total_good = 0;			// finish_search calls that balanced (reset by the hyperpower loop)
+	long long runs = 0;			// finish_search calls that ran wac-a-mole (never reset)
+	long long balanced = 0;			// ... that balanced the small and medium primes (never reset)
 	int	woq_calls = 0;			// Counted work_on_queue calls since the last stats line
 	int	woq_did_work = 0;		// ... of which resolved at least one medium-prime conflict
 	int	statscount = 0;			// finish_search calls since the last stats line
@@ -2518,6 +2523,7 @@ void search_state::finish_search ()
 // Prune if the MPFN index is not close to an integer (tried this when looking for an MPFN-11)
 
 	st.pow2 += startpow2;
+	st.runs++;
 
 // Call routine that will implement one of our search strategies
 
@@ -2536,6 +2542,7 @@ void search_state::finish_search ()
 //cout << "w ";
 	st.good++;
 	st.total_good++;
+	st.balanced++;
 
 
 	st.loop_free++;
@@ -3149,7 +3156,9 @@ int __cdecl main (int argc, char *argv[])
 // Do the simple case where we are not iterating through many hyperpower values
 
 			if (orig_hyperpower != 1) {
+				search_stats before = main_context.stats;
 				searchForMpfn (i);
+				printSearchSummary ("2^" + std::to_string (i), before, main_context.stats);
 				continue;
 			}
 
@@ -3167,8 +3176,27 @@ int __cdecl main (int argc, char *argv[])
 				}
 			}
 		}
+		printSearchSummary ("Search", search_stats (), main_context.stats);
 	}
 	return (0);
+}
+
+// Print how many wac-a-mole runs between two snapshots of the statistics balanced the small and medium primes
+void printSearchSummary (
+	const std::string &what,
+	const search_stats &before,
+	const search_stats &after)
+{
+	long long runs = after.runs - before.runs;
+	long long balanced = after.balanced - before.balanced;
+	std::cout << what << " summary: " << runs << " wac-a-mole runs, " << balanced << " balanced the middle primes";
+	if (runs) {		// Format separately so std::cout keeps its default precision
+		std::ostringstream pct;
+		pct << std::fixed << std::setprecision (2) << 100.0 * balanced / runs;
+		std::cout << " (" << pct.str () << "%)";
+	}
+	std::cout << ", " << after.winners - before.winners << " MPFNs (" << after.subst_winners - before.subst_winners
+		  << " by substitution).\n" << std::flush;
 }
 
 // readHeuristicsFile
@@ -3966,6 +3994,8 @@ void parallelSearch (
 		st.subst_winners += u->stats.subst_winners;
 		st.losers += u->stats.losers;
 		st.total_good += u->stats.total_good;
+		st.runs += u->stats.runs;
+		st.balanced += u->stats.balanced;
 		st.statscount += u->stats.statscount;
 		st.good += u->stats.good;
 		st.loop_free += u->stats.loop_free;
