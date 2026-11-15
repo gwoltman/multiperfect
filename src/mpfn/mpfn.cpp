@@ -2929,13 +2929,26 @@ int search_state::wac_a_mole (
 // See if we have a solution to the small prime powers.  We have to check for medium prime conflicts and re-score to verify a solution
 
 		if (score1.get_num_needing_work () == 0) {
+			unsigned char semis_before[NUM_SEMI_SMALL_PRIMES];
 			work_on_queue ();
+			memcpy (semis_before, small_powers+WAC_A_MOLE_LIMIT, sizeof (semis_before));
 			semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH]);
 //gw----technically if there are semis needing work, we could try working on the semis several times
 			score1.score_it (&net_powers[SEARCH_DEPTH]);
 			if (score1.get_num_needing_work () == 0) {
 				if (conflicted || net_powers[SEARCH_DEPTH].first_semi_block_needing_work () != 0) return (FALSE);
-				if (!conflicted) return (TRUE);
+				// The semi-small primes work_on_semis changed have new sigma chains, which can change how often a
+				// medium prime is generated (e.g. 181^3 generates 8191, 181^1 does not).  Check the medium primes
+				// again before calling this balanced; if that changes anything, keep working.  (Compare the powers:
+				// work_on_semis's return value only counts the changes of its last pass, often 0.)
+				bool semis_moved = memcmp (semis_before, small_powers+WAC_A_MOLE_LIMIT, sizeof (semis_before)) != 0;
+				if (semis_moved) {
+					work_on_queue ();
+					score1.score_it (&net_powers[SEARCH_DEPTH]);
+				}
+				if (!semis_moved || (!conflicted && score1.get_num_needing_work () == 0 &&
+						     net_powers[SEARCH_DEPTH].first_semi_block_needing_work () == 0))
+					return (TRUE);
 			}
 			if (locked) conflict_count = 1;
 		}

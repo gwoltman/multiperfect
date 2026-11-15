@@ -312,11 +312,20 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     out at 20 s); with 140 or all free, unknown after 20-30 s (~2000 small-power and ~12000 medium-power options).
     Freeing the search primes too (leaving the leaf) did not help. Near misses are not near: they share almost
     nothing with any MPFN. Solving whole leaves is far too slow (a wac-a-mole run costs ~2-3 ms of a thread).
-* **mpfn bug (found by the model check):** wac_a_mole's success test runs work_on_queue, then work_on_semis, and
-  returns TRUE without checking the medium primes again; a semi-small change can leave a medium prime at a stale
-  power. One 2^350 "balanced, not conflicted" state had 8191^2 with only one generator of 8191, and its net powers
-  include the 8191^2 chain. Effect: rare false "balanced" results (1 in 99 at 2^350, 0 in 3407 at 2^250); a false MPFN
-  would be caught by verification. Not fixed yet (changes goldens).
+* ✅ **Fixed mpfn bug (found by the model check):** wac_a_mole's success test ran work_on_queue, then work_on_semis,
+  and returned TRUE without checking the medium primes again, so a semi-small change could leave a medium prime at a
+  stale power. Traced case at 2^350: work_on_semis moved 181^3 to 181^1; 181^3 generates 8191 and 181^1 does not, so
+  8191 stayed at power 2 with one generator, and the net powers included the 8191^2 chain. It now compares the
+  semi-small powers before and after and, if they moved, runs work_on_queue again and only returns balanced if
+  everything still balances (otherwise it keeps working). Goldens: refind_wide now re-finds a 2^155 MPFN it used to
+  list as a NON-WINNER; refind_s3 finds a different 2^155 MPFN in place of another (same count). Other goldens
+  unchanged.
+  At 2^350 (depth 5) the model now matches all 98 consistent near misses, and 4 of the 583 "balanced" runs
+  were these false balances (579 after the fix).
+* **Open (behavior change, not done):** work_on_semis returns only the number of changes made in its last pass,
+  0 whenever it finishes within SemiSettleCount passes (the pass that finds nothing left resets it). wac_a_mole adds this count to the score of each trial
+  move (adjusted_score), so the intended penalty for moves that disturb the semi-small primes is often missing.
+  Returning the true count would change every strategy 2/4 golden; worth testing as a scoring experiment.
 * Local search upgrades still open: a move rule that lowers the equilibrium number of moles (e.g. prefer fixes
   whose chains disturb fewer balanced primes or create fewer medium collisions); keep walking after a balanced
   non-MPFN state instead of returning (balanced states arrive at a steady rate, and they rarely are MPFNs).
