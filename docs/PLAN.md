@@ -194,7 +194,11 @@ Findings (Nov 2026, 5880 known MPFNs, 8 seeds):
   balance but the search primes (3..23) do not — the gain has to come from reaching balance in fewer steps or from
   steering the search primes, not from searching longer.
 
-Pruning refit (done; opt-in with `HeuristicsFile=heuristics.txt`, the built-in tables are still the default):
+Pruning refit (done). Now the default in configs/mpfn.ini: `HeuristicsFile=heuristics.txt` with Prune1..8 =
+6.16 5.32 5.18 5.04 2.24 1.68 1.54 1.4 (1.4× the earlier values). Production refind finds 1378 known MPFNs instead of
+355, and the 2^61..2^70 search 29 instead of 2 (in ~8× the time — the fitted tables keep a bigger tree at small
+2^k, where the built-in tables were tight; at large 2^k the tree is about the same size). The built-in tables
+with the earlier multipliers stay covered by the golden_refind_builtin test.
 * `CountLeaves=1` counts the search-tree leaves that survive pruning (no wac-a-mole) — the cost of a pruning setup.
 * `tools/heuristic_stats.py --fit data/heuristics.txt` fits, for every (depth, search prime), the mean and sd of the
   ratio at 27 values of the remaining pow2 (Gaussian kernel in ln pow2, width 0.2; sparse ends extrapolated with sd

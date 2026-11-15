@@ -42,7 +42,7 @@ endforeach()
 
 enable_testing()
 find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
-foreach(case verify refind refind_wide refind_s1 refind_s2 refind_s3 refind_d6 refind_fitted search search_high
+foreach(case verify refind refind_wide refind_s1 refind_s2 refind_s3 refind_d6 refind_builtin search search_high
              search_par_t2 search_par_t7 search_high_par_t3 search_high_par_t16 chainbuild)
   add_test(NAME golden_${case}
     COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/golden.py

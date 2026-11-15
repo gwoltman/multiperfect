@@ -52,10 +52,11 @@ small primes and their bit layout are still compile-time constants in
 
 `HeuristicsFile=heuristics.txt` (copy `data/heuristics.txt`) replaces the
 built-in pruning tables with ones fitted from all known MPFNs, per search depth
-and prime and without the old cap at 2^125. They are calibrated differently, so
-the `PruneN` multipliers need rescaling: about 1.4× the current values give the
-same search-tree size at depth 8 and keep roughly 3.7× as many known MPFNs
-(about 2× at depth 6). See docs/PLAN.md. `CountLeaves=1` only counts the leaves
+and prime and without the old cap at 2^125. `configs/mpfn.ini` uses them, with
+`PruneN` multipliers 1.4× the earlier values (4.4 3.8 3.7 3.6 1.6 1.2 1.1 1.0):
+at depth 8 that searches a similar-size tree while keeping about 3.7× as many
+known MPFNs (about 2× at depth 6). Without `HeuristicsFile` the built-in tables
+are used, which need the earlier multipliers. See docs/PLAN.md. `CountLeaves=1` only counts the leaves
 of the search tree that survive pruning, to measure a pruning setup.
 
 `Threads=N` in `mpfn.ini` runs the search on N worker threads (default 1, the

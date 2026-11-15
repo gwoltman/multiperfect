@@ -28,6 +28,10 @@ EXE = ".exe" if os.name == "nt" else ""
 
 SEED = "RandomSeed=12345\n"
 PRODUCTION_INI = (ROOT / "configs" / "mpfn.ini").read_text() + SEED
+# The production settings before the fitted pruning tables became the default: built-in tables, original multipliers
+BUILTIN_INI = ("LastName=Woltman\nStrategy=4\nSearchDepth=8\nPrune1=4.4\nPrune2=3.8\nPrune3=3.7\nPrune4=3.6\n"
+               "Prune5=1.6\nPrune6=1.2\nPrune7=1.1\nPrune8=1.0\nPrune9=1.0\nDefaultPrune=1.0\nSettleCount=3000\n"
+               "ConflictCheckCount=20\nPrint5=0\nPrint7=0\nMinSubst=6\nMaxSubst=11\nOverpower=0\nLinearPasses=0\n" + SEED)
 def wide_ini(strategy):
     return (f"LastName=Woltman\nStrategy={strategy}\nDefaultPrune=6.0\n"
             "SettleCount=3000\nConflictCheckCount=20\n" + SEED)
@@ -39,7 +43,7 @@ WIDE_INI = wide_ini(4)
 HIGH_INI = ("LastName=Woltman\nStrategy=4\nDefaultPrune=0.95\nSettleCount=3000\n"
             "ConflictCheckCount=20\nMinSubst=6\nMaxSubst=11\nOnlyPow3=107\nStats=50\n" + SEED)
 # data/mpfn.srt is data/mpfn.db sorted by tools/sort_mpfn.py
-MPFN_DATA = ["chains168.db", "subst.db", "mpfn.srt"]
+MPFN_DATA = ["chains168.db", "subst.db", "mpfn.srt", "heuristics.txt"]
 
 # name -> list of steps; each step runs a program and checks one output.
 CASES = {
@@ -56,21 +60,21 @@ CASES = {
     # 3: locked medium).  The production ini uses strategy 4.
     **{f"refind_s{s}": [dict(prog="mpfn", args=["-r"], ini=wide_ini(s), data=MPFN_DATA,
                              golden=f"refind_s{s}.txt.gz")] for s in (1, 2, 3)},
-    # Fitted pruning statistics (data/heuristics.txt) with the production prune multipliers.
-    "refind_fitted": [dict(prog="mpfn", args=["-r"], ini=PRODUCTION_INI + "HeuristicsFile=heuristics.txt\n",
-                           data=MPFN_DATA + ["heuristics.txt"], golden="refind_fitted.txt.gz")],
+    # The built-in pruning tables with the original production multipliers.
+    "refind_builtin": [dict(prog="mpfn", args=["-r"], ini=BUILTIN_INI, data=MPFN_DATA,
+                            golden="refind_builtin.txt.gz")],
     # Search depth 6 (the depth normally used; the default is 8).
     "refind_d6": [dict(prog="mpfn", args=["-r"], ini=wide_ini(4) + "SearchDepth=6\n",
                        data=MPFN_DATA, golden="refind_d6.txt.gz")],
-    # A complete small search (2^61..2^70) that finds two MPFNs.
-    "search": [dict(prog="mpfn", args=["61", "70"], ini=PRODUCTION_INI + "Stats=500\n",
+    # A complete small search (2^64..2^67) with the production settings; finds 12 known MPFNs.
+    "search": [dict(prog="mpfn", args=["64", "67"], ini=PRODUCTION_INI + "Stats=500\n",
                     data=MPFN_DATA, golden="search.txt.gz")],
     # Every search-tree leaf of 2^373 * 3^107 under tight pruning (~2850 wac-a-mole runs).
     "search_high": [dict(prog="mpfn", args=["373", "373"], ini=HIGH_INI, data=MPFN_DATA,
                          golden="search_high.txt.gz")],
     # The same two searches on worker threads.  Each pair must match one golden: the output may depend
     # on SplitDepth and the seed, but never on the number of threads.
-    **{f"search_par_t{t}": [dict(prog="mpfn", args=["61", "70"],
+    **{f"search_par_t{t}": [dict(prog="mpfn", args=["64", "67"],
                                  ini=PRODUCTION_INI + f"Stats=500\nThreads={t}\n",
                                  data=MPFN_DATA, golden="search_par.txt.gz")] for t in (2, 7)},
     **{f"search_high_par_t{t}": [dict(prog="mpfn", args=["373", "373"], ini=HIGH_INI + f"Threads={t}\n",

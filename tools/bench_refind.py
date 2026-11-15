@@ -54,7 +54,7 @@ def ini_text(base, overrides):
 def run_seed(exe, ini, seed):
     work = Path(tempfile.mkdtemp(prefix="mpfn_bench_"))
     try:
-        for name in ("chains168.db", "subst.db", "mpfn.srt"):
+        for name in ("chains168.db", "subst.db", "mpfn.srt", "heuristics.txt"):
             shutil.copy(DATA / name, work / name)
         (work / "mpfn.ini").write_text(ini + f"RandomSeed={seed}\n")
         start = time.time()
