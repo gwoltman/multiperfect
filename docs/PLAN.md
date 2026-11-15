@@ -240,6 +240,21 @@ pass the post-chain test were never tried. Made the +2 a setting, `HeuristicWind
   2^k: best 10% hold 44% in 9.7% (4.5x). Early stopping at 1000 steps on the best 10% across 2^k: 6.1x per step.
 * Next: run wac-a-mole best-first (rank each subtree's or 2^k's leaves before running them, with an optional budget),
   then check on a range with many known MPFNs that MPFNs per hour, not just balanced states, go up.
+
+**Best-first search** (done: `BestFirst=1`, `BestFirstFraction=F`). Evaluated on 2^160..2^169 (267 known MPFNs), depth 6,
+fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169. Budgets matched by leaves run:
+| budget | ordinary search | best-first, rank = closeness to balance | best-first, rank = sum z^2 |
+|---|---|---|---|
+| ~2.0M leaves | prune 1.4: 59 MPFNs, 58 s | prune 2.0 best 9%: 11; prune 1.6 best 42%: 46 | prune 2.0 best 9%: 83 (71 s); prune 1.6 best 42%: 79 (59 s) |
+| ~4.7M leaves | prune 1.6: 97 MPFNs, 130 s | prune 2.0 best 21%: 32 | prune 2.0 best 21%: 119 (145 s) |
+* Ranking by closeness to balance found more balanced states but far fewer MPFNs: balancing is a poor stand-in for
+  being an MPFN. A LeafLog of the ordinary prune-1.6 run (96 MPFN leaves) shows why: closeness to balance has AUC 0.52
+  for MPFN leaves (chance), sum z^2 over the search primes 0.72, max |z| (what PruneN bounds) 0.65. The best 42% of
+  leaves by sum z^2 hold 79% of the MPFN leaves; by max |z| (a narrower PruneN), 65%.
+* best-first now ranks by sum z^2. Per hour: +31% MPFNs at prune 1.6 / best 42%; +15% at prune 2.0 / best 9%, +10% at
+  best 21% — collecting leaves from a much wider tree costs time (not prep_for_search: ranking before prep was no
+  faster). So widen PruneN a little and run the best ~40%.
+* All MPFNs found were already known.
 * Refit pruning stats from the 5880-entry mpfn.db, including pow2 > 125, and model in terms of more than pow2.
 * Local search upgrades: tabu list / no-revisit hash (your idea 44), restarts, simulated-annealing acceptance instead of fixed first-better-of-3.
 * For large 2^k, hand the near-balanced residual to an exact solver: choose exponent e_p per prime so Σ v_q(σ(p^e_p)) = e_q — a small integer CSP that CP-SAT/ILP can often close where random walk stalls.

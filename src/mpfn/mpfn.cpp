@@ -4140,18 +4140,27 @@ void parallelSearch (
 	for (auto &w : workers) w.join ();
 }
 
-// How promising a leaf looks before wac-a-mole (lower is better): how far the search primes and the wac-a-mole primes
-// are from balance, plus a quarter of the 2s still to generate.  Measured on a logged search, the best 10% of a power
-// of 2's leaves by this rank held about 27% of the runs that balanced the middle primes (docs/PLAN.md).
+// How promising a leaf looks before wac-a-mole (lower is better): the sum over the search primes of z^2, where z is how
+// many standard deviations the power still to generate is from what the pruning statistics expect (the same quantity
+// PruneN bounds one prime at a time).  On a logged depth-6 search of 2^160..2^169 the best 42% of leaves by this rank
+// held 79% of the MPFN leaves, against 65% for the same number of leaves chosen by a narrower PruneN (docs/PLAN.md).
+// Ranking by closeness to balance instead was no better than chance at finding MPFNs, although it found more
+// balanced states.
 float search_state::leaf_rank ()
 {
 	small_prime_powers *net = &net_powers[SEARCH_DEPTH];
-	int	sum = 0;
+	int	pow2 = -net->get2 ();
+	float	sum = 0.0f;
 	ID	p;
 
-	for (p = 1; p <= SEARCH_DEPTH; p++) sum += abs (net->getPower (p));
-	for (p = SEARCH_DEPTH+1; p < WAC_A_MOLE_LIMIT; p++) sum += abs (net->get (p));
-	return ((float) sum + (float) -net->get2 () / 4.0f);
+	if (pow2 <= 0) return (1.0e30f);
+	for (p = 1; p <= SEARCH_DEPTH; p++) {
+		float	avg, stdev, z;
+		heuristic_stats (SEARCH_DEPTH, p, pow2, &avg, &stdev);
+		z = ((float) -net->getPower (p) / (float) pow2 - avg) / stdev;
+		sum += z * z;
+	}
+	return (sum);
 }
 
 // Save every leaf below this node (search powers at depths <= floor stay fixed) with its rank

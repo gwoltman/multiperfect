@@ -68,9 +68,12 @@ the same `PruneN`, and lower `PruneN` if that is too slow. `CountLeaves=1` only 
 of the search tree that survive pruning, to measure a pruning setup.
 
 `BestFirst=1` collects all the leaves of each power of 2 first (cheap compared
-with wac-a-mole), ranks them by how close the search and wac-a-mole primes
-already are to balance, and runs wac-a-mole on the most promising first.
-`BestFirstFraction=F` (default 1.0) runs only the best fraction F. Progress
+with wac-a-mole), ranks them by the sum over the search primes of z², how far
+each prime's remaining power is from what the pruning statistics expect, and
+runs wac-a-mole on the most promising first. `BestFirstFraction=F` (default
+1.0) runs only the best fraction F. Widening `PruneN` a little and running the
+best ~40% finds about 30% more MPFNs per hour than the ordinary search with a
+`PruneN` giving the same number of leaves (docs/PLAN.md). Progress
 lines (`3^N`) are not printed in this mode. `LeafLog=<file>` writes one CSV
 line per wac-a-mole run (leaf features, score along the way, outcome) for
 analysis with `tools/leaf_analysis.py`.
