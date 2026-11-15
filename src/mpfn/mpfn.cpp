@@ -275,6 +275,8 @@ char	NEAR_MISS_LOG[260] = {0};	// If set, write the final state of wac-a-mole ru
 int	NEAR_MISS_MAX = 6;		// ... those whose deficit (distance from an MPFN, see deficit ()) is at most this
 int	SEARCH_WEIGHTS[MAX_SEARCH_DEPTH+1] = {0};	// SearchWeights: score weight of each search prime's imbalance
 int	CUSTOM_SEARCH_WEIGHTS = FALSE;	// ... if set; otherwise default_search_weights for the search depth
+int	WEIGHT2 = 0;			// Weight2: score weight of the net power of 2 lying outside 0..WEIGHT2_MAX
+int	WEIGHT2_MAX = 3;		// Weight2Max: the largest net power of 2 not penalized (the multiplier's power of 2)
 
 // Built-in score weights of search primes 3,5,7,11,... by search depth.  The original code weighted only primes 7..19
 // (never 3, 5 or 23); adding 2 for primes 3 and 5 and 8 for prime 23 raised refind recall at depths 6 and 8 and about
@@ -943,6 +945,11 @@ public:
 		// Adjust the score for search powers that are out of whack for generating an MPFN.
 		// Reward search primes close to balance (weights from SearchWeights or default_search_weights)
 		for (int p = 1; p <= SEARCH_DEPTH; p++) score += abs (s->get (p)) * SEARCH_WEIGHTS[p];
+		// The power of 2 (Weight2, default 0): its net power may be the multiplier's 0..WEIGHT2_MAX, not more or less
+		if (WEIGHT2) {
+			int	n2 = s->get2 ();
+			score += WEIGHT2 * (n2 < 0 ? -n2 : (n2 > WEIGHT2_MAX ? n2 - WEIGHT2_MAX : 0));
+		}
 
 		// If we've jacked up the power of one exponent (HYPERPOWER), then give
 		// extra weight to how far out of balance this exponent is.  But once we
@@ -3228,6 +3235,8 @@ int __cdecl main (int argc, char *argv[])
 	IniGetString (INI_FILE, "LeafLog", LEAF_LOG, sizeof (LEAF_LOG), "");
 	IniGetString (INI_FILE, "NearMissLog", NEAR_MISS_LOG, sizeof (NEAR_MISS_LOG), "");
 	NEAR_MISS_MAX = IniGetInt (INI_FILE, "NearMissMax", NEAR_MISS_MAX);
+	WEIGHT2 = IniGetInt (INI_FILE, "Weight2", WEIGHT2);
+	WEIGHT2_MAX = IniGetInt (INI_FILE, "Weight2Max", WEIGHT2_MAX);
 	BEST_FIRST = IniGetInt (INI_FILE, "BestFirst", 0);
 	{ char buf4[20]; IniGetString (INI_FILE, "BestFirstFraction", buf4, sizeof (buf4), "1.0"); BEST_FIRST_FRACTION = (float) atof (buf4); }
 	THREADS = IniGetInt (INI_FILE, "Threads", 1);

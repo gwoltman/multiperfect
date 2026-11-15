@@ -277,6 +277,33 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     gain and about 20% slower. Small 2^k are easy enough that the old weights already balance them; the gain is at
     large 2^k. Made the default anyway since searching effort is now aimed at large exponents; for small 2^k
     `SearchWeights=0,0,2,4,4,8,8,0` restores the old behavior (the refind_builtin golden uses it).
+* **Weight for the power of 2** (`Weight2`, `Weight2Max`; default off). The score never included 2, yet in balanced
+  near misses 2 is the search prime furthest off (mean |net| 6.0 at 2^250, vs 3.2 for 3), and ~40% have net 2 >= 6,
+  which no realistic multiplier allows. The term is Weight2 × distance of net 2 from 0..Weight2Max (default 3).
+  George's reasoning: weight a prime's imbalance by how hard it is to generate, i.e. by 1/ratio from the fitted
+  pruning tables (ratio = expected power of p generated per power of 2: 3 0.33, 5 0.15, 7 0.12, 11 0.06, 13 0.06,
+  17 0.028, 19 0.039, 23 0.028 at 2^250, nearly constant over 2^160..2^350), which gives 2 about 0.65 of prime 3's
+  weight, so about 1 in the current scheme.
+  * Refind recall, wide pruning, 16 seeds (± = spread across seeds; standard error ≈ ±/4;
+    runs/weight2_d5_250-259/refind_sweep.txt):
+
+    | band | depth | Weight2=0 | 1 | 2 | 4 |
+    |------|-------|-----------|---|---|---|
+    | 2^200..299 | 8 | 76.0 | **77.0** | 76.8 | 74.4 |
+    | 2^300+     | 8 | 74.6 | **75.8** | 75.5 | 71.3 |
+    | 2^200..299 | 6 | 54.5 | **57.4** | 55.6 | 50.8 |
+    | 2^300+     | 6 | 29.3 | **33.8** | 30.8 | 24.4 |
+    | 2^200..299 | 5 | 30.4 | **33.4** | 32.7 | 29.8 |
+    | 2^300+     | 5 | 9.5  | **11.7** | 11.6 | 9.2  |
+
+    Weight2Max 0..3 are the same within noise (5 slightly worse).
+  * The full 1/ratio schedule for the other search primes is worse, at George's scale (Weight2=1,
+    SearchWeights=3,7,8,17,17,36,26,36: depth 6 2^300+ 22.8%) and at the current scale (2,4,5,11,11,23,17,23 with
+    Weight2=1: 26.1%). The ratio idea fits 2 but not the larger search primes.
+  * Real depth-5 search 2^250..2^259 (runs/weight2_d5_250-259; same 10.67M leaves): Weight2=0 24 MPFNs in 830 s,
+    1: 17 in 849 s, 2: 23 in 873 s, 4: 23 in 918 s, proportional 22 in 1024 s. Counts this small have a Poisson
+    spread of about ±5, so this does not separate 0 from 1; refind recall is the sharper measure.
+  * Not the default yet; a second real-search range would confirm.
 * Refit pruning stats from the 5880-entry mpfn.db, including pow2 > 125, and model in terms of more than pow2.
 * **Wac-a-mole diagnostics** (LeafLog end-of-run columns, NearMissLog, tools/nearmiss_solve.py). Depth 5, prune 2.0,
   SettleCount 3000, 32 threads (runs/nearmiss):
