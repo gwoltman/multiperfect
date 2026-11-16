@@ -277,7 +277,7 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     gain and about 20% slower. Small 2^k are easy enough that the old weights already balance them; the gain is at
     large 2^k. Made the default anyway since searching effort is now aimed at large exponents; for small 2^k
     `SearchWeights=0,0,2,4,4,8,8,0` restores the old behavior (the refind_builtin golden uses it).
-* **Weight for the power of 2** (`Weight2`, `Weight2Max`; default off). The score never included 2, yet in balanced
+* ✅ **Weight for the power of 2** (`Weight2`, `Weight2Max`; now the default, Weight2=1). The score never included 2, yet in balanced
   near misses 2 is the search prime furthest off (mean |net| 6.0 at 2^250, vs 3.2 for 3), and ~40% have net 2 >= 6,
   which no realistic multiplier allows. The term is Weight2 × distance of net 2 from 0..Weight2Max (default 3).
   George's reasoning: weight a prime's imbalance by how hard it is to generate, i.e. by 1/ratio from the fitted
@@ -303,7 +303,8 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
   * Real depth-5 search 2^250..2^259 (runs/weight2_d5_250-259; same 10.67M leaves): Weight2=0 24 MPFNs in 830 s,
     1: 17 in 849 s, 2: 23 in 873 s, 4: 23 in 918 s, proportional 22 in 1024 s. Counts this small have a Poisson
     spread of about ±5, so this does not separate 0 from 1; refind recall is the sharper measure.
-  * Not the default yet; a second real-search range would confirm.
+  * Made the default on the refind evidence (Weight2=0 restores the old scoring; the refind_builtin golden pins it).
+    A second real-search range (0 vs 1 on e.g. 2^260..2^269) would still be a useful confirmation.
 * Refit pruning stats from the 5880-entry mpfn.db, including pow2 > 125, and model in terms of more than pow2.
 * **Wac-a-mole diagnostics** (LeafLog end-of-run columns, NearMissLog, tools/nearmiss_solve.py). Depth 5, prune 2.0,
   SettleCount 3000, 32 threads (runs/nearmiss):

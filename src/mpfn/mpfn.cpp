@@ -275,7 +275,7 @@ char	NEAR_MISS_LOG[260] = {0};	// If set, write the final state of wac-a-mole ru
 int	NEAR_MISS_MAX = 6;		// ... those whose deficit (distance from an MPFN, see deficit ()) is at most this
 int	SEARCH_WEIGHTS[MAX_SEARCH_DEPTH+1] = {0};	// SearchWeights: score weight of each search prime's imbalance
 int	CUSTOM_SEARCH_WEIGHTS = FALSE;	// ... if set; otherwise default_search_weights for the search depth
-int	WEIGHT2 = 0;			// Weight2: score weight of the net power of 2 lying outside 0..WEIGHT2_MAX
+int	WEIGHT2 = 1;			// Weight2: score weight of the net power of 2 lying outside 0..WEIGHT2_MAX
 int	WEIGHT2_MAX = 3;		// Weight2Max: the largest net power of 2 not penalized (the multiplier's power of 2)
 
 // Built-in score weights of search primes 3,5,7,11,... by search depth.  The original code weighted only primes 7..19
