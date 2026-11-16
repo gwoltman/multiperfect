@@ -170,6 +170,20 @@ Baseline (MSVC 14.44 /O2 /arch:AVX2, this machine):
   original single-threaded code (~40× on the search). Startup (~1.9 s, parsing the databases) now dominates short runs.
 * Now on top: work_on_semis (~47%), ~10,800 calls per finish_search (one per wac-a-mole trial, then a few chain swaps).
   Each call is already lean (~400 cycles), so the gain has to come from calling it less — algorithm work.
+* ✅ Second pass (7c28877, 3a9127d; output unchanged, all goldens pass). Profiled with a sampling profiler (thread
+  RIP samples resolved by DbgHelp, /Zi build) on a depth-5 2^300 bounded search (20k wac-a-mole runs, ~45 s):
+  - Database reading through a `text_reader` (whole file in memory, istream's eof/fail rules) instead of
+    `std::ifstream`, whose per-call locking was nearly all of start-up: 1.93 s → 0.46 s. bench_refind (16 seeds,
+    depth 6) 9.4 s → 6.5 s.
+  - AVX2 add/sub of the small-prime vectors; a flat sigma-chain row table (two dependent loads instead of four);
+    PDEP for picking the r-th needy prime; a precomputed field table for `get`; branchless semi-block search; an
+    AVX2 nonzero scan and a compact medium-list table in work_on_queue.
+  - Search CPU on that benchmark 48.1 s → 42.1 s (−12%, all builds run side by side; this machine's timings drift
+    by ±8% between runs, so only side-by-side numbers mean anything).
+  - Per wac-a-mole step at 2^300 depth 5: ~4 trials (the first-better loop nearly always runs out of trials),
+    10 semi picks, 1/20 of a work_on_queue. work_on_semis is still ~49%, mostly the dependent chain random pick →
+    bit scan → chain lookup → vector update; the RNG draws are part of the output, so bit-exact changes can't skip
+    any of it. Further large gains need behaviour changes judged by recall per CPU second.
 
 **Phase 3 — algorithm** (measured against refind rates on the known database)
 
