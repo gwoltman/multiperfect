@@ -239,6 +239,13 @@ int	SEARCH_DEPTH = 8;		// Number of small primes after 2 searched exhaustively (
 
 float	HSEARCH_LO[MAX_SEARCH_DEPTH];
 float	HSEARCH_HI[MAX_SEARCH_DEPTH];
+// Sum-of-z^2 pruning (ZPrune1..ZPruneN, percentages).  When any is set it replaces the per-prime PruneN test: a node at
+// depth d is kept when the sum over the search primes p <= d of z^2 is at most ZPRUNE_R2[d], the chi-square quantile with
+// d degrees of freedom for that coverage (the known MPFNs' sums follow it closely; tools/zsq_stats.py).
+int	ZPRUNING = FALSE;
+float	ZPRUNE_COVERAGE[MAX_SEARCH_DEPTH+1];
+float	ZPRUNE_R2[MAX_SEARCH_DEPTH+1];
+int	PRUNE_STATS = FALSE;		// PruneStats=1: print nodes tested/kept per depth and the CPU split per 2^k
 int	HEURISTICS_BEFORE_PREP = FALSE;
 int	STRATEGY = 1;
 int	SEMI_SETTLE_COUNT = 3;
@@ -476,6 +483,21 @@ float	FIT_MEAN[MAX_SEARCH_DEPTH+1][MAX_SEARCH_DEPTH+1][MAX_FIT_KNOTS];
 float	FIT_SD[MAX_SEARCH_DEPTH+1][MAX_SEARCH_DEPTH+1][MAX_FIT_KNOTS];
 
 // Average and standard deviation of the ratio for search prime p (an ID) at the given search depth and power of 2
+// Chi-square distribution with k degrees of freedom: P(k/2, x/2) by its series, and its inverse by bisection
+static double chi2_cdf (double x, int k)
+{
+	if (x <= 0.0) return (0.0);
+	double	a = k / 2.0, x2 = x / 2.0, term = 1.0 / a, total = term;
+	for (int n = 1; term > total * 1e-15; n++) { term *= x2 / (a + n); total += term; }
+	return (total * exp (-x2 + a * log (x2) - lgamma (a)));
+}
+static double chi2_quantile (double q, int k)
+{
+	double	lo = 0.0, hi = 1000.0;
+	for (int i = 0; i < 100; i++) { double mid = (lo + hi) / 2.0; if (chi2_cdf (mid, k) < q) lo = mid; else hi = mid; }
+	return ((lo + hi) / 2.0);
+}
+
 void heuristic_stats (
 	int	depth,
 	int	p,
@@ -710,6 +732,10 @@ struct search_stats {
 	double	pow2 = 0.0;			// ... sum of the starting net power of 2
 	int	badin = 0;			// ... that started in a medium-prime loop
 	int	delooped = 0;			// ... of those, that balanced
+	long long tested[MAX_SEARCH_DEPTH+1] = {0};	// Nodes the pruning test examined at each depth (never reset)
+	long long kept[MAX_SEARCH_DEPTH+1] = {0};	// ... and kept
+	unsigned long long traverse_ticks = 0;		// TSC ticks in traverse (walking and pruning the tree; never reset)
+	unsigned long long leaf_ticks = 0;		// ... in finish_search (wac-a-mole and the rest of each leaf)
 };
 
 // State that outlives a single search_state: refind and the search loop create a search_state per known MPFN or power
@@ -1379,6 +1405,8 @@ public:
 	// depths <= floor are never changed, and nodes at leaf_depth are returned (only leaf_depth == SEARCH_DEPTH
 	// prepares the node for finish_search).
 	bool traverse (int floor = 0, int leaf_depth = SEARCH_DEPTH);
+	bool traverse_untimed (int floor, int leaf_depth);
+	void finish_search_untimed ();
 	void print_progress ();
 
 	// Search the subtree below this node with a fresh context, saving the results in unit (see parallelSearch)
@@ -2466,6 +2494,21 @@ bool search_state::test_heuristics (
 // The prune multiplier usually decreases as we get closer to the desired search depth.
 
 	pow2 = -net_powers[search_depth].get2();			// Number of 2's we need to generate
+	ctx->stats.tested[search_depth]++;
+
+	if (ZPRUNING) {
+		float	sum = 0.0f;
+		if (pow2 <= 0) return (FALSE);
+		for (p = 1; p <= search_depth; p++) {
+			float	avg, stdev, z;
+			heuristic_stats (search_depth, p, pow2, &avg, &stdev);
+			z = ((float) -net_powers[search_depth].getPower(p) / (float) pow2 - avg) / stdev;
+			sum += z * z;
+			if (sum > ZPRUNE_R2[search_depth]) return (FALSE);
+		}
+		ctx->stats.kept[search_depth]++;
+		return (TRUE);
+	}
 
 	for (p = 1; p <= search_depth; p++) {
 		float	power, avg, stdev, stdev_lo, stdev_hi;
@@ -2476,6 +2519,7 @@ bool search_state::test_heuristics (
 		stdev_hi = HSEARCH_HI[search_depth-1] * stdev;		// Prune_multiplier_hi * std deviation
 		if (power < (float) pow2 * (avg - stdev_lo) || power > (float) pow2 * (avg + stdev_hi)) return (FALSE);
 	}
+	ctx->stats.kept[search_depth]++;
 	return (TRUE);
 }
 
@@ -2490,7 +2534,7 @@ int search_state::min_heuristic_power ()
 
 	p = search_depth;
 	heuristic_stats (search_depth, p, pow2, &avg, &stdev);
-	stdev_lo = (HSEARCH_LO[search_depth-1] + HEURISTIC_WINDOW) * stdev;	// (Prune_multiplier_low + window margin) * std deviation
+	stdev_lo = ((ZPRUNING ? sqrtf (ZPRUNE_R2[search_depth]) : HSEARCH_LO[search_depth-1]) + HEURISTIC_WINDOW) * stdev;	// (Prune_multiplier_low + window margin) * std deviation
 	// Mininum power is fewest number of p's we expect to generate plus the number of p's we already have
 	min_power = (int) ((float) pow2 * (avg - stdev_lo)) + net_powers[search_depth-1].getPower(p);
 	if (min_power < 0) min_power = 0;
@@ -2508,7 +2552,7 @@ int search_state::max_heuristic_power () {
 
 	p = search_depth;
 	heuristic_stats (search_depth, p, pow2, &avg, &stdev);
-	stdev_hi = (HSEARCH_HI[search_depth-1] + HEURISTIC_WINDOW) * stdev;	// (Prune_multiplier_hi + window margin) * std deviation
+	stdev_hi = ((ZPRUNING ? sqrtf (ZPRUNE_R2[search_depth]) : HSEARCH_HI[search_depth-1]) + HEURISTIC_WINDOW) * stdev;	// (Prune_multiplier_hi + window margin) * std deviation
 	// Maxinum power is maximum number of p's we expect to generate minus the number of p's we already have
 	max_power = (int) ((float) pow2 * (avg + stdev_hi)) - net_powers[search_depth-1].getPower(p);
 	return (max_power);
@@ -2668,6 +2712,15 @@ bool search_state::traverse (
 	int	floor,
 	int	leaf_depth)
 {
+	unsigned long long start = __rdtsc ();
+	bool	result = traverse_untimed (floor, leaf_depth);
+	ctx->stats.traverse_ticks += __rdtsc () - start;
+	return (result);
+}
+bool search_state::traverse_untimed (
+	int	floor,
+	int	leaf_depth)
+{
 	sigma_chain *sc;
 	int	move_down;
 
@@ -2732,6 +2785,12 @@ bool search_state::traverse (
 
 // Finish off an MPFN search.
 void search_state::finish_search ()
+{
+	unsigned long long start = __rdtsc ();
+	finish_search_untimed ();
+	ctx->stats.leaf_ticks += __rdtsc () - start;
+}
+void search_state::finish_search_untimed ()
 {
 	int	startpow2;
 	search_stats &st = ctx->stats;
@@ -3314,6 +3373,18 @@ int __cdecl main (int argc, char *argv[])
 			if (override[0]) HSEARCH_HI[i] = (float) atof (override);
 		}
 	}
+	for (i = 1; i <= SEARCH_DEPTH; i++) {
+		char	str[20], value[20];
+		sprintf (str, "ZPrune%d", i);
+		IniGetString (INI_FILE, str, value, sizeof (value), NULL);
+		ZPRUNE_COVERAGE[i] = value[0] ? (float) atof (value) : 99.9f;	// Levels left out keep 99.9% (|z| <= 3.29 at depth 1)
+		if (value[0]) ZPRUNING = TRUE;
+	}
+	for (i = 1; i <= SEARCH_DEPTH; i++) {
+		if (ZPRUNE_COVERAGE[i] <= 0.0f || ZPRUNE_COVERAGE[i] >= 100.0f) { std::cout << "ZPrune values must be between 0 and 100\n"; return (1); }
+		ZPRUNE_R2[i] = (float) chi2_quantile (ZPRUNE_COVERAGE[i] / 100.0, i);
+	}
+	PRUNE_STATS = IniGetInt (INI_FILE, "PruneStats", 0);
 	SEMI_SETTLE_COUNT = IniGetInt (INI_FILE, "SemiSettleCount", SEMI_SETTLE_COUNT);
 	SETTLE_COUNT = IniGetInt (INI_FILE, "SettleCount", SETTLE_COUNT);
 	BIG_SETTLE_COUNT = IniGetInt (INI_FILE, "BigSettleCount", BIG_SETTLE_COUNT);
@@ -3413,10 +3484,17 @@ int __cdecl main (int argc, char *argv[])
 		std::cout << (HEURISTICS_BEFORE_PREP ? "An early " : "A late ");
 		for (i = 0; i < SEARCH_DEPTH; i++) {
 			if (i) std::cout << '/';
-			if (HSEARCH_LO[i] == HSEARCH_HI[i])
+			if (ZPRUNING)
+				std::cout << ZPRUNE_COVERAGE[i+1] << "%";
+			else if (HSEARCH_LO[i] == HSEARCH_HI[i])
 				std::cout << 100*HSEARCH_LO[i];
 			else
 				std::cout << 100*HSEARCH_LO[i] << '-' << 100*HSEARCH_HI[i];
+		}
+		if (ZPRUNING) {
+			std::cout << " sum-of-z^2 (cutoffs";
+			for (i = 1; i <= SEARCH_DEPTH; i++) std::cout << ' ' << std::setprecision (3) << ZPRUNE_R2[i];
+			std::cout << std::setprecision (6) << ")";
 		}
 		if (STRATEGY == 1)
 			std::cout << " wac-a-mole";
@@ -3541,6 +3619,14 @@ void printSearchSummary (
 	}
 	std::cout << ", " << after.winners - before.winners << " MPFNs (" << after.subst_winners - before.subst_winners
 		  << " by substitution).\n" << std::flush;
+	if (PRUNE_STATS) {
+		std::cout << what << " pruning: kept/tested by depth";
+		for (int d = 1; d <= SEARCH_DEPTH; d++) std::cout << ' ' << after.kept[d] - before.kept[d] << '/' << after.tested[d] - before.tested[d];
+		unsigned long long t = after.traverse_ticks - before.traverse_ticks, l = after.leaf_ticks - before.leaf_ticks;
+		std::ostringstream pct;
+		pct << std::fixed << std::setprecision (1) << (t + l ? 100.0 * t / (t + l) : 0.0);
+		std::cout << "; tree walk " << pct.str () << "% of CPU (" << t / 1000000 << "M ticks), leaves " << l / 1000000 << "M ticks\n" << std::flush;
+	}
 }
 
 // readHeuristicsFile
@@ -4309,6 +4395,9 @@ void commit_stats (
 	st.delooped += u.delooped;
 	st.woq_calls += u.woq_calls;
 	st.woq_did_work += u.woq_did_work;
+	for (int d = 0; d <= MAX_SEARCH_DEPTH; d++) st.tested[d] += u.tested[d], st.kept[d] += u.kept[d];
+	st.traverse_ticks += u.traverse_ticks;
+	st.leaf_ticks += u.leaf_ticks;
 	if (STATS != 0 && st.statscount >= STATS) {
 		out << "Good: " << st.loop_free << " / " << st.good;
 		if (SEARCH_LOOPS && st.badin > 0) out << ", delooped: " << st.delooped << " / " << st.badin;

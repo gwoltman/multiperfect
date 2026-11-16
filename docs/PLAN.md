@@ -294,6 +294,26 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     gain and about 20% slower. Small 2^k are easy enough that the old weights already balance them; the gain is at
     large 2^k. Made the default anyway since searching effort is now aimed at large exponents; for small 2^k
     `SearchWeights=0,0,2,4,4,8,8,0` restores the old behavior (the refind_builtin golden uses it).
+* **Sum-of-z² pruning** (`ZPrune1..N`, `PruneStats`; off by default). tools/zsq_stats.py: for the known MPFNs, Σz² over
+  the search primes at depth d (z from the fitted tables) follows chi-square(d) through the 95th percentile, held out
+  (fit on even entries, score odd) as well as in-sample; above 98% the tails are heavier, below pow2 50 the spread is
+  5-20% wider, and at pow2 150-199 ~20% narrower. The z's are only weakly correlated (0.0-0.22 at depth 6). The cuts
+  nest: an MPFN passing depth 6 almost always passes 1..5, so coverage ≈ the last level's value. (Found on the way:
+  mpfn ignores PruneN at the last depth and uses DefaultPrune, so the production ini at depth 6 prunes leaves at 1.4.)
+  * Cost: on a real depth-6 2^250 search the tree walk (traverse + pruning tests, ~300M nodes) is **1.3% of the CPU**;
+    wac-a-mole is the rest. Pruning effort is essentially free, so cuts can be as elaborate as useful.
+  * Depth 6, 2^250, 8 threads, production ini otherwise (runs/zcmp); refind recall over 4 seeds:
+
+    | pruning | refind found | leaves | time | found per CPU vs box |
+    |---------|--------------|--------|------|----------------------|
+    | box (production, 1.4 at depth 6) | 30.0% | 896k | 248 s | 1.00 |
+    | ZPrune 99.9,99.9,99,95,90,35 | 29.6% | 760k | 194 s | **1.26** |
+    | ZPrune 99.9,99.9,99,95,90,60 | 47.2% | 2.67M | 678 s | 0.57 |
+
+    At equal recall the z² cut needs 15% fewer leaves and 22% less time (less than the 28% the ball-vs-box volume
+    suggests). Recall per CPU falls as coverage rises, so the coverage to use depends on whether the goal is MPFNs per
+    hour (tighter) or completeness per 2^k (looser). Next: sweep the last level (25..45%) and the depth-5 level, and
+    try the pow2 correction to the cutoffs.
 * ✅ **Weight for the power of 2** (`Weight2`, `Weight2Max`; now the default, Weight2=1). The score never included 2, yet in balanced
   near misses 2 is the search prime furthest off (mean |net| 6.0 at 2^250, vs 3.2 for 3), and ~40% have net 2 >= 6,
   which no realistic multiplier allows. The term is Weight2 × distance of net 2 from 0..Weight2Max (default 3).

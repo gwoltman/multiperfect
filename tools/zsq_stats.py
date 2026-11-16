@@ -70,14 +70,15 @@ def quantile(sorted_vals, q):
 
 
 def read_prunes(ini):
-    """PruneN (symmetric) for N = 1..8 from an mpfn.ini, defaulting to DefaultPrune."""
+    """PruneN (symmetric) for N = 1..8 from an mpfn.ini, defaulting to DefaultPrune, then DefaultPrune.
+    (mpfn ignores PruneN at the last search depth, which always uses DefaultPrune.)"""
     vals = {}
     for line in Path(ini).read_text().splitlines():
         m = re.match(r"\s*(Prune(\d+)|DefaultPrune)\s*=\s*([\d.]+)", line)
         if m:
             key = int(m[2]) if m[2] else 0
             vals.setdefault(key, float(m[3]))
-    return [vals.get(n, vals.get(0, 1.0)) for n in range(1, 9)]
+    return [vals.get(n, vals.get(0, 2.0)) for n in range(1, 9)], vals.get(0, 2.0)
 
 
 def collect(table):
@@ -147,11 +148,13 @@ def main():
     ap.add_argument("--train", choices=["even", "odd"], help="use only alternate entries of mpfn.srt")
     ap.add_argument("--csv", type=Path)
     ap.add_argument("--html", type=Path)
+    ap.add_argument("--zprune", metavar="P1,P2,...", help="ZPrune coverages (percent) per depth: report the share of known "
+                    "MPFNs a search of that depth keeps")
     args = ap.parse_args()
     hs.TRAIN = args.train
 
     rows = collect(hs.read_tables(args.tables))
-    prunes = read_prunes(args.ini)
+    prunes, default_prune = read_prunes(args.ini)
     total = len({r[0] for r in rows if r[1] == 1})
 
     if args.csv:
@@ -166,7 +169,8 @@ def main():
         by_mpfn[idx][d] = (pow2, zs)
 
     print(f"{total} known MPFNs; tables {args.tables.name}{' (train ' + args.train + ')' if args.train else ''}")
-    print(f"Box pruning from {args.ini.name}: " + ", ".join(f"Prune{n+1}={v:g}" for n, v in enumerate(prunes)))
+    print(f"Box pruning from {args.ini.name}: " + ", ".join(f"Prune{n+1}={v:g}" for n, v in enumerate(prunes))
+          + f", DefaultPrune={default_prune:g} (used at the last depth)")
     points, curves = {}, {}
     for d in DEPTHS:
         data = [(by_mpfn[i][d][0], sum(z * z for z in by_mpfn[i][d][1])) for i in by_mpfn if d in by_mpfn[i]]
@@ -184,11 +188,12 @@ def main():
 
         # Box pruning: kept if |z| <= Prune_j for every prime at every depth j <= d
         def box_ok(i):
-            return all(j in by_mpfn[i] and max(abs(z) for z in by_mpfn[i][j][1]) <= prunes[j - 1] for j in range(1, d + 1))
+            return all(j in by_mpfn[i] and max(abs(z) for z in by_mpfn[i][j][1]) <= (prunes[j - 1] if j < d else default_prune)
+                       for j in range(1, d + 1))
         kept = [i for i in by_mpfn if d in by_mpfn[i] and box_ok(i)]
         s_all = sorted(sum(z * z for z in by_mpfn[i][d][1]) for i in by_mpfn if d in by_mpfn[i])
         frac = len(kept) / total
-        print(f"  box pruning keeps {len(kept)} ({100*frac:.1f}% of all known); "
+        print(f"  box pruning (depth-{d} search) keeps {len(kept)} ({100*frac:.1f}% of all known); "
               f"S <= {quantile(s_all, len(kept) / len(s_all)):.2f} at depth {d} alone keeps the same number")
 
         points[d] = data
@@ -203,6 +208,22 @@ def main():
                     break
                 pts.append((sorted(p2 for p2, _ in chunk)[len(chunk) // 2], quantile(sorted(s for _, s in chunk), q)))
             curves[d][q] = pts
+
+    if args.zprune:
+        cov = [float(x) for x in args.zprune.split(",")]
+        depth = len(cov)
+        r2 = [chi2_quantile(c / 100, j) for j, c in enumerate(cov, start=1)]
+        kept = 0
+        for i in by_mpfn:
+            if all(j in by_mpfn[i] and sum(z * z for z in by_mpfn[i][j][1]) <= r2[j - 1] for j in range(1, depth + 1)):
+                kept += 1
+        print(f"\nZPrune {args.zprune} (cutoffs {', '.join(f'{x:.2f}' for x in r2)}): a depth-{depth} search keeps "
+              f"{kept} of {total} known MPFNs ({100*kept/total:.1f}%)")
+        for j in range(1, depth + 1):
+            alone = sum(1 for i in by_mpfn if j in by_mpfn[i] and sum(z * z for z in by_mpfn[i][j][1]) <= r2[j - 1])
+            upto = sum(1 for i in by_mpfn if all(k in by_mpfn[i] and sum(z * z for z in by_mpfn[i][k][1]) <= r2[k - 1]
+                                                   for k in range(1, j + 1)))
+            print(f"  depth {j}: {cov[j-1]:g}% asked, {100*alone/total:.1f}% pass this level alone, {100*upto/total:.1f}% pass levels 1..{j}")
 
     if args.html:
         html_plot(args.html, points, curves)

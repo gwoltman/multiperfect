@@ -93,6 +93,17 @@ no better and about 20% slower at small 2^k (2^160..2^165); see docs/PLAN.md.
 0..`Weight2Max` (default 3, the multiplier's power of 2). It raises refind
 recall at depths 5, 6 and 8; `Weight2=0` is the original scoring (docs/PLAN.md).
 
+`ZPrune1=c1` … `ZPruneN=cN` (percent) switch pruning from the per-prime box
+(`PruneN`: every search prime within PruneN standard deviations) to a sum-of-z²
+cut: a node at depth d is kept when Σz² over the search primes up to d is at
+most the chi-square quantile with d degrees of freedom for coverage c_d. The
+known MPFNs' Σz² follow that distribution closely, so c_d is about the share of
+them a search keeps through depth d (`tools/zsq_stats.py --zprune c1,...,cN`
+reports it exactly). Levels left out use 99.9. `PruneN` is ignored while any
+ZPrune is set; note that without ZPrune, `PruneN` at the last search depth is
+ignored too and `DefaultPrune` applies. `PruneStats=1` adds a line per 2^k with
+the nodes kept/tested at each depth and the share of CPU spent walking the tree.
+
 `Threads=N` in `mpfn.ini` runs the search on N worker threads (default 1, the
 original sequential search). Each node of the search tree at depth `SplitDepth`
 (default 5, capped below `SearchDepth`) is a separate unit of work with its own
