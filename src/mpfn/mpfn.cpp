@@ -326,6 +326,7 @@ static inline int search_score (int p, int net)
 #define MAX_SCORE_MULTIPLIERS 4
 int	NUM_SCORE_MULTIPLIERS = 0;
 int	SCORE_MULTIPLIERS[MAX_SCORE_MULTIPLIERS];
+int	SCORE_MULTIPLIERS2[MAX_SCORE_MULTIPLIERS];	// "m|m2": the other multiplier of a combined target (0 = none)
 int	SCORE_MTABLE[MAX_SCORE_MULTIPLIERS][MAX_SEARCH_DEPTH+1][2*SCORE_TABLE_HALF];
 static int multiplier_target (int m, int p)	// The net power of prime ID p (0 = 2, 1 = 3, 2 = 5, ...) multiplier m leaves
 {
@@ -336,7 +337,12 @@ static int multiplier_target (int m, int p)	// The net power of prime ID p (0 = 
 }
 static int multiplier_cost (int mi, int p, int net)
 {
-	int	off = abs (net - multiplier_target (SCORE_MULTIPLIERS[mi], p));
+	int	lo = multiplier_target (SCORE_MULTIPLIERS[mi], p), hi = lo;
+	if (SCORE_MULTIPLIERS2[mi]) {
+		int t2 = multiplier_target (SCORE_MULTIPLIERS2[mi], p);
+		if (t2 < lo) lo = t2; else hi = t2;
+	}
+	int	off = net < lo ? lo - net : net > hi ? net - hi : 0;
 	int	w = p ? SEARCH_WEIGHTS[p] : WEIGHT2;
 	return (w * off + (p ? SCORE_QUAD * off * off : 0));
 }
@@ -3615,8 +3621,10 @@ int __cdecl main (int argc, char *argv[])
 	{	char	mults[100];
 		IniGetString (INI_FILE, "ScoreMultipliers", mults, sizeof (mults), "");
 		for (char *q = mults; *q && NUM_SCORE_MULTIPLIERS < MAX_SCORE_MULTIPLIERS; ) {
-			int m = atoi (q);
-			if (m >= 2) SCORE_MULTIPLIERS[NUM_SCORE_MULTIPLIERS++] = m;
+			int m = atoi (q), m2 = 0;
+			while (*q && *q != ',' && *q != '|') q++;
+			if (*q == '|') m2 = atoi (++q);		// "9|10": one target, either multiplier's power for each prime
+			if (m >= 2) SCORE_MULTIPLIERS2[NUM_SCORE_MULTIPLIERS] = m2, SCORE_MULTIPLIERS[NUM_SCORE_MULTIPLIERS++] = m;
 			while (*q && *q != ',') q++;
 			if (*q == ',') q++;
 		}
