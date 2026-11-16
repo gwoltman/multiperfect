@@ -823,8 +823,19 @@ const uint64_t zerovals[12] = {
 	0x7777777777777777ULL, 0x7777777777777777ULL, 0x7777777777777777ULL, 0x7777777777777777ULL };
 unsigned char inverse_bitfield_map[12][64];
 
+// bitfields unpacked for small_prime_powers::get: the word, shift, mask and excess-notation zero of each small prime
+struct small_prime_field { uint8_t word, shift; int16_t zero; uint32_t mask; };
+small_prime_field small_prime_fields[NUM_SMALL_PRIMES];
+
 void init_inverse_bitfield_map ()
 {
+	for (int p = 0; p < NUM_SMALL_PRIMES; p++) {
+		small_prime_fields[p].word = bitfields[3*p];
+		small_prime_fields[p].shift = bitfields[3*p+1];
+		small_prime_fields[p].mask = (1u << bitfields[3*p+2]) - 1;
+		small_prime_fields[p].zero = (int16_t) ((1 << (bitfields[3*p+2] - 1)) - 1);
+	}
+
 	ID	i;
 	for (i = 0; i < NUM_SMALL_PRIMES; i++) {
 		int	word, offset, length, j;
@@ -852,8 +863,8 @@ public:
 	//void setN (ID prime, int16_t pow) { a.Powers[prime-2] = (char) pow; }
 	//void set (ID prime, int16_t pow) { if (prime == 0) set2 (pow); else if (prime == 1) set3 (pow); else setN (prime, pow); }
 	// Get the power of one of the larger small primes
-	int get (ID p) { return ((int) bfe64 (c.Power64[bitfields[p*3]], bitfields[p*3+1], bitfields[p*3+2]) - zeroval (p)); }
-	int get (int blk, ID p) { return ((int) bfe64 (c.Power64[blk], bitfields[p*3+1], bitfields[p*3+2]) - zeroval (p)); }  // Caller knows the word number
+	int get (ID p) { const small_prime_field &f = small_prime_fields[p]; return ((int) ((c.Power64[f.word] >> f.shift) & f.mask) - f.zero); }
+	int get (int blk, ID p) { const small_prime_field &f = small_prime_fields[p]; return ((int) ((c.Power64[blk] >> f.shift) & f.mask) - f.zero); }  // Caller knows the word number
 	int get2 () { return (get (0)); }
 	int get3 () { return (get (1)); }
 	int getPower (ID p) { return (get (p)); }
@@ -924,7 +935,14 @@ public:
 
 	// Routines to help working on semi-small primes
 	int first_semi_block_needing_work () { return (next_semi_block_needing_work (NUM_SMALL_PRIME_WORDS)); }
-	int next_semi_block_needing_work (int blk) { while (--blk >= NUM_WAC_A_MOLE_WORDS) if (!is_semi_block_finished (blk)) return (blk); return (0); }
+	// The highest semi-small block below blk that is not finished, or 0.  Branchless: the blocks finish in no predictable order.
+	int next_semi_block_needing_work (int blk) {
+		uint32_t unfinished = 0;
+		for (int w = NUM_WAC_A_MOLE_WORDS; w < NUM_SMALL_PRIME_WORDS; w++) unfinished |= (uint32_t) (c.Power64[w] != zerovals[w]) << w;
+		unfinished &= (1u << blk) - 1;
+		unsigned long r;
+		return (_BitScanReverse (&r, unfinished) ? (int) r : 0);
+	}
 	int is_semi_block_finished (int blk) { return (c.Power64[blk] == zerovals[blk]); }
 	int random_semi_in_block_needing_work (int blk, random_stream &rs)
 	{
@@ -1059,30 +1077,8 @@ public:
 		// pick a random prime
 		r = ((int) rs.next255 () * num_needing_work) >> 8;
 
-		// Small primes are packed into variable-width bitfields; PEXT extracts them
-		// Adapted from code by Juha Järvi found on Stanford's bit hacks web page
-		// Input r: bit's desired rank [0-63].
-		unsigned int s;      // Output: Resulting position of bit with rank r [1-64]
-		unsigned int c;      // Intermediate temporaries for bit count.
-		int	pick;
-
-#if NUM_WAC_A_MOLE_WORDS >= 4
-		c = (int) _mm_popcnt_u64 (needs_work_mask & 0xFFFFFFFF);
-		// s = 0; if (r >= c) {s += 32; r -= c; }
-		pick = (r >= c); s = pick << 5; r -= pick * c;
-#else
-		s = 0;
-#endif
-		c = (int) _mm_popcnt_u64 ((needs_work_mask >> s) & 0xFFFF);
-		// if (r >= c) {s += 16; r -= c; }
-		pick = (r >= c); s += pick << 4; r -= pick * c;
-
-		c = (int) _mm_popcnt_u64 ((needs_work_mask >> s) & 0xFF);
-		// if (r >= c) {s += 8; r -= c; }
-		pick = (r >= c); s += pick << 3; r -= pick * c;
-
-		// Use lookup table to find r-th set bit in byte
-		s += bitset_lookup[(needs_work_mask >> s) & 0xFF][r];
+		// The position of the set bit of rank r (0-based): PDEP deposits bit r of the source into the r-th set bit of the mask
+		unsigned int s = (unsigned int) _tzcnt_u64 (_pdep_u64 (1ULL << r, needs_work_mask));
 
 		// Clear the bit from the mask so that this prime isn't selected in succeeding calls
 		needs_work_mask = needs_work_mask & ~(1ULL << s);
@@ -2034,6 +2030,20 @@ static void build_small_medium_table ()
 }
 static inline ID *small_medium_list (ID p, int pow) { return (small_medium_lists[small_medium_base[p] + pow]); }
 
+// Bit i of mask[i/64] is set when powers[i] is not zero (i < NUM_SMALL_PRIMES)
+static_assert (NUM_SMALL_PRIMES > 160 && NUM_SMALL_PRIMES <= 192, "nonzero_powers_mask handles 161..192 small primes");
+static inline void nonzero_powers_mask (const unsigned char *powers, uint64_t mask[3])
+{
+	uint64_t m[6];
+	for (int k = 0; k < 5; k++)
+		m[k] = (uint32_t) ~_mm256_movemask_epi8 (_mm256_cmpeq_epi8 (_mm256_loadu_si256 ((const __m256i *) (powers + 32*k)), _mm256_setzero_si256 ()));
+	m[5] = 0;
+	for (int i = 160; i < NUM_SMALL_PRIMES; i++) m[5] |= (uint64_t) (powers[i] != 0) << (i - 160);
+	mask[0] = m[0] | (m[1] << 32);
+	mask[1] = m[2] | (m[3] << 32);
+	mask[2] = m[4] | (m[5] << 32);
+}
+
 // Work on the resolving any conflicts in the medium powers.  Ideally all medium powers are zero or one, but sometimes a conflict occurs
 // and we must resort to higher powers.  It is important that NUM_SMALL_PRIMES is large enough so that conflicts are not too common.
 void search_state::work_on_queue (
@@ -2055,9 +2065,21 @@ void search_state::work_on_queue (
 		sc = sigma_chain_database.get_sigma_chain (p, search_powers[p]);
 		for (m = sc->get_medium_list (); *m; m++) medium_powers[*m]++;
 	}
-	for (p = SEARCH_DEPTH+1; p < NUM_SMALL_PRIMES; p++) {
-		if (small_powers[p] == 0 || (m = small_medium_list (p, small_powers[p])) == NULL) continue;
-		for ( ; *m; m++) medium_powers[*m]++;
+	// The small primes whose sigma chain has medium primes, in increasing order (kept for contributing_small_primes)
+	ID	with_mediums[NUM_SMALL_PRIMES];
+	int	num_with_mediums = 0;
+	{
+		uint64_t nonzero[3];
+		nonzero_powers_mask (small_powers, nonzero);
+		nonzero[0] &= ~0ULL << (SEARCH_DEPTH+1);
+		for (int w = 0; w < 3; w++) {
+			for (uint64_t bits = nonzero[w]; bits; bits &= bits - 1) {
+				p = (ID) (w * 64 + _tzcnt_u64 (bits));
+				if ((m = small_medium_list (p, small_powers[p])) == NULL) continue;
+				with_mediums[num_with_mediums++] = p;
+				for ( ; *m; m++) medium_powers[*m]++;
+			}
+		}
 	}
 	for (it2 = medium_powers_above_one.begin(); it2 != medium_powers_above_one.end(); it2++) {
 		sc = sigma_chain_database.get_sigma_chain (it2->first, it2->second);
@@ -2154,9 +2176,9 @@ void search_state::work_on_queue (
 			for (m = sc->get_medium_list (); *m; m++) if (medium_powers[*m] > 1) { bitset (contributing_small_primes, p); break; }
 		}
 		// (count, not operator[]: every one of these medium primes was counted above, so it is already touched)
-		for (p = SEARCH_DEPTH+1; p < NUM_SMALL_PRIMES; p++) {
-			if (small_powers[p] == 0 || (m = small_medium_list (p, small_powers[p])) == NULL) continue;
-			for ( ; *m; m++) if (medium_powers.count[*m] > 1) { bitset (contributing_small_primes, p); break; }
+		for (i = 0; i < num_with_mediums; i++) {
+			p = with_mediums[i];
+			for (m = small_medium_list (p, small_powers[p]); *m; m++) if (medium_powers.count[*m] > 1) { bitset (contributing_small_primes, p); break; }
 		}
 	}
 
