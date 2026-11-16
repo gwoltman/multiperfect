@@ -314,6 +314,30 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     suggests). Recall per CPU falls as coverage rises, so the coverage to use depends on whether the goal is MPFNs per
     hour (tighter) or completeness per 2^k (looser). Next: sweep the last level (25..45%) and the depth-5 level, and
     try the pow2 correction to the cutoffs.
+  * `ZPruneLeafMin=c` runs wac-a-mole only on the shell between coverage c and ZPruneN (60-80% at depth 6 holds 17.3%
+    of the known MPFNs). The known MPFNs come mostly from searches of the likely leaves, so the tables under-represent
+    the shell; band searches are how to find out what is there.
+* **Scoring-function data** (`DataLog`, tools/score_data.py; depth 6, production box, runs/scoredata, runs/scoresweep).
+  * **Proxy metric**: expected MPFNs = (first balanced states) × Π over 2 and the search primes of P(net on target |
+    balanced), target = what a multiplier allows (2: 0..3, 3: 0..2, 5..17: 0..1, else 0). Predicted 7.7 and 3.6 at
+    2^200 and 2^250; 7 and 4 were found directly. Each rate comes from ~40-180k states (~3% error on the product), so
+    one 2^k compares scoring variants far more sharply than counting MPFNs (2^250 base found 1 against 3.6 expected).
+  * At balanced states the search primes are far from target: sd of net 10.7 (2), 5.9 (3), 4.1 (5), 4.3 (7), 2.5
+    (11, 13), 1.9 (17) at 2^200; spread follows the weight. For 2, 3, 5, 7 each unit further off is ~0.9× as likely
+    (geometric, so −log P is ~linear: SearchWeights' shape is right); for 11, 13, 17 the ratio falls with distance
+    (closer to Gaussian).
+  * P(the run still balances) by wac-a-mole primes out of balance, 2^250: 2 → 0.14, 4 → 0.094, 6 → 0.069,
+    8 → 0.054, 10 → 0.043, ~0.15 nats per mole: linear, so the popcount term's shape is right too. At 2^200 it is
+    flat (0.33-0.40): whether a run balances depends mostly on the leaf. States with 1-2 moles out are stuck (lower).
+  * Scoring sweep (expected MPFNs, time): base 7.67/75 s and 3.59/252 s at 2^200/2^250; **ScoreBand=1** (no cost for
+    net 1 of 3..17 or 2 of 3) 7.74/71 s and **4.06/241 s (+18% per CPU at 2^250)**, balanced 4.61% → 5.36%;
+    ScoreQuad=1 worse (6.98, 2.68); band + quad 6.98, 3.17; band with doubled weights 7.93, 3.88 (slower); halved
+    7.31/63 s, 3.53/218 s. Refind recall with ScoreBand=1 is 0.4 points lower at depths 6 and 8 (within ~1 SE).
+    Not the default yet: confirm on 2^300+ with the proxy.
+  * `ContinueAfterBalance` (kick 1+ random moles by ±1, rebalance within the leaf's remaining SettleCount): at
+    2^255..2^256, 36k extra balanced states but 949k returns to states already seen, 0 MPFNs, +6% time. Across 2^200
+    and 2^250 its extra states were worth 7.6 MPFNs by the proxy and gave 0: they stay near the leaf's first state
+    and miss on the same primes. Random kicks don't help; a kick would have to target the off search primes.
 * ✅ **Weight for the power of 2** (`Weight2`, `Weight2Max`; now the default, Weight2=1). The score never included 2, yet in balanced
   near misses 2 is the search prime furthest off (mean |net| 6.0 at 2^250, vs 3.2 for 3), and ~40% have net 2 >= 6,
   which no realistic multiplier allows. The term is Weight2 × distance of net 2 from 0..Weight2Max (default 3).
