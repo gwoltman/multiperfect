@@ -303,8 +303,10 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
   * Real depth-5 search 2^250..2^259 (runs/weight2_d5_250-259; same 10.67M leaves): Weight2=0 24 MPFNs in 830 s,
     1: 17 in 849 s, 2: 23 in 873 s, 4: 23 in 918 s, proportional 22 in 1024 s. Counts this small have a Poisson
     spread of about ±5, so this does not separate 0 from 1; refind recall is the sharper measure.
+  * Second range, 2^260..2^269 (runs/weight2_d5_260-269; same settings, seed 20261116, 11.67M leaves): Weight2=0
+    24 MPFNs in 910 s (2.11% balanced), Weight2=1 34 MPFNs in 948 s (2.14% balanced). Over both ranges 0 finds 48
+    and 1 finds 51, about 4% slower: consistent with the refind gain, still within Poisson noise.
   * Made the default on the refind evidence (Weight2=0 restores the old scoring; the refind_builtin golden pins it).
-    A second real-search range (0 vs 1 on e.g. 2^260..2^269) would still be a useful confirmation.
 * Refit pruning stats from the 5880-entry mpfn.db, including pow2 > 125, and model in terms of more than pow2.
 * **Wac-a-mole diagnostics** (LeafLog end-of-run columns, NearMissLog, tools/nearmiss_solve.py). Depth 5, prune 2.0,
   SettleCount 3000, 32 threads (runs/nearmiss):
