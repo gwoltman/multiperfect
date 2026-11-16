@@ -92,6 +92,11 @@ no better and about 20% slower at small 2^k (2^160..2^165); see docs/PLAN.md.
 `Weight2=w` (default 1) adds w times how far the net power of 2 lies outside
 0..`Weight2Max` (default 3, the multiplier's power of 2). It raises refind
 recall at depths 5, 6 and 8; `Weight2=0` is the original scoring (docs/PLAN.md).
+`ScoreMultipliers=m1,m2,...` scores 2 and the search primes by their distance
+from the net powers each listed multiplier leaves (10: one 2 and one 5, others
+0; 9: two 3s), using the closest; the known MPFNs' multiplier is nearly fixed by
+2^k (9 below about 2^250, 10 above). `ScoreBand=1` and `ScoreQuad=q` are
+experimental shapes (docs/PLAN.md); neither helped.
 
 `ZPrune1=c1` … `ZPruneN=cN` (percent) switch pruning from the per-prime box
 (`PruneN`: every search prime within PruneN standard deviations) to a sum-of-z²

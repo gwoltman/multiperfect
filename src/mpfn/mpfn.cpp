@@ -319,6 +319,38 @@ static inline int search_score (int p, int net)
 	unsigned int i = (unsigned int) (net + SCORE_TABLE_HALF);
 	return (i < 2*SCORE_TABLE_HALF ? SCORE_TABLE[p][i] : search_prime_cost (p, net));
 }
+
+// ScoreMultipliers=m1,m2,...: score 2 and the search primes against the exact net powers each multiplier leaves (10:
+// 2^1 5^1, 9: 3^2, 8: 2^3, ...), taking the smallest total over the list.  The known MPFNs' multiplier is nearly fixed
+// by 2^k (9 at 2^150-249, 10 from 2^250), so one or two multipliers cover a search.  Replaces ScoreBand.
+#define MAX_SCORE_MULTIPLIERS 4
+int	NUM_SCORE_MULTIPLIERS = 0;
+int	SCORE_MULTIPLIERS[MAX_SCORE_MULTIPLIERS];
+int	SCORE_MTABLE[MAX_SCORE_MULTIPLIERS][MAX_SEARCH_DEPTH+1][2*SCORE_TABLE_HALF];
+static int multiplier_target (int m, int p)	// The net power of prime ID p (0 = 2, 1 = 3, 2 = 5, ...) multiplier m leaves
+{
+	static const int primes[] = {2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43};
+	int	e = 0;
+	while (m % primes[p] == 0) m /= primes[p], e++;
+	return (e);
+}
+static int multiplier_cost (int mi, int p, int net)
+{
+	int	off = abs (net - multiplier_target (SCORE_MULTIPLIERS[mi], p));
+	int	w = p ? SEARCH_WEIGHTS[p] : WEIGHT2;
+	return (w * off + (p ? SCORE_QUAD * off * off : 0));
+}
+static void build_multiplier_tables ()
+{
+	for (int mi = 0; mi < NUM_SCORE_MULTIPLIERS; mi++)
+		for (int p = 0; p <= MAX_SEARCH_DEPTH; p++)
+			for (int i = 0; i < 2*SCORE_TABLE_HALF; i++) SCORE_MTABLE[mi][p][i] = multiplier_cost (mi, p, i - SCORE_TABLE_HALF);
+}
+static inline int multiplier_score (int mi, int p, int net)
+{
+	unsigned int i = (unsigned int) (net + SCORE_TABLE_HALF);
+	return (i < 2*SCORE_TABLE_HALF ? SCORE_MTABLE[mi][p][i] : multiplier_cost (mi, p, net));
+}
 int	CUSTOM_SEARCH_WEIGHTS = FALSE;	// ... if set; otherwise default_search_weights for the search depth
 int	WEIGHT2 = 1;			// Weight2: score weight of the net power of 2 lying outside 0..WEIGHT2_MAX
 int	WEIGHT2_MAX = 3;		// Weight2Max: the largest net power of 2 not penalized (the multiplier's power of 2)
@@ -1097,8 +1129,19 @@ public:
 		// Adjust the score for search powers that are out of whack for generating an MPFN.
 		// Reward search primes close to balance (weights from SearchWeights or default_search_weights)
 		// and the power of 2 (Weight2): table lookups, see search_prime_cost
-		for (int p = 1; p <= SEARCH_DEPTH; p++) score += search_score (p, s->get (p));
-		if (WEIGHT2) score += search_score (0, s->get2 ());
+		if (NUM_SCORE_MULTIPLIERS) {
+			int	nets[MAX_SEARCH_DEPTH+1], best = 1 << 30;
+			for (int p = 0; p <= SEARCH_DEPTH; p++) nets[p] = s->get (p);
+			for (int mi = 0; mi < NUM_SCORE_MULTIPLIERS; mi++) {
+				int	t = 0;
+				for (int p = 0; p <= SEARCH_DEPTH; p++) t += multiplier_score (mi, p, nets[p]);
+				if (t < best) best = t;
+			}
+			score += best;
+		} else {
+			for (int p = 1; p <= SEARCH_DEPTH; p++) score += search_score (p, s->get (p));
+			if (WEIGHT2) score += search_score (0, s->get2 ());
+		}
 
 		// If we've jacked up the power of one exponent (HYPERPOWER), then give
 		// extra weight to how far out of balance this exponent is.  But once we
@@ -3569,6 +3612,16 @@ int __cdecl main (int argc, char *argv[])
 	SCORE_BAND = IniGetInt (INI_FILE, "ScoreBand", 0);
 	SCORE_QUAD = IniGetInt (INI_FILE, "ScoreQuad", 0);
 	build_score_table ();
+	{	char	mults[100];
+		IniGetString (INI_FILE, "ScoreMultipliers", mults, sizeof (mults), "");
+		for (char *q = mults; *q && NUM_SCORE_MULTIPLIERS < MAX_SCORE_MULTIPLIERS; ) {
+			int m = atoi (q);
+			if (m >= 2) SCORE_MULTIPLIERS[NUM_SCORE_MULTIPLIERS++] = m;
+			while (*q && *q != ',') q++;
+			if (*q == ',') q++;
+		}
+		build_multiplier_tables ();
+	}
 	BEST_FIRST = IniGetInt (INI_FILE, "BestFirst", 0);
 	{ char buf4[20]; IniGetString (INI_FILE, "BestFirstFraction", buf4, sizeof (buf4), "1.0"); BEST_FIRST_FRACTION = (float) atof (buf4); }
 	THREADS = IniGetInt (INI_FILE, "Threads", 1);

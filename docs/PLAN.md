@@ -334,6 +334,14 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     ScoreQuad=1 worse (6.98, 2.68); band + quad 6.98, 3.17; band with doubled weights 7.93, 3.88 (slower); halved
     7.31/63 s, 3.53/218 s. Refind recall with ScoreBand=1 is 0.4 points lower at depths 6 and 8 (within ~1 SE).
     Not the default yet: confirm on 2^300+ with the proxy.
+  * **Correction — the proxy over-credited ScoreBand.** At a balanced state the nets of 2..17 are exactly the
+    exponents of sigma(n)/n, which is near k for every n at a given 2^k, so they are not independent: the union-band
+    product over-predicts (65.5 expected vs 43 found over the 12 sweep runs). Summing exact multiplier signatures with 2
+    left out (it follows from the rest) predicts 53.9. By that proxy the base score beats ScoreBand (7.09 vs 6.37 at
+    2^200, 3.19 vs 2.85 at 2^250), as do the MPFNs found (8 vs 5). ScoreBand stays off.
+  * Multiplier by 2^k in mpfn.db: 9 is 94% at 2^150-199 and 75% at 2^200-249 (10: 23%); 10 is 93% at 2^250-299 and
+    94-97% above. `ScoreMultipliers=m1,...` scores 2 and the search primes against each multiplier's exact net powers
+    (10: 2^1 5^1, others 0) and takes the minimum over the list.
   * `ContinueAfterBalance` (kick 1+ random moles by ±1, rebalance within the leaf's remaining SettleCount): at
     2^255..2^256, 36k extra balanced states but 949k returns to states already seen, 0 MPFNs, +6% time. Across 2^200
     and 2^250 its extra states were worth 7.6 MPFNs by the proxy and gave 0: they stay near the leaf's first state

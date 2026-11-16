@@ -80,6 +80,22 @@ def main():
             indep *= sum(1 for b in rows if lo <= b[2][i] <= hi) / len(rows)
         print(f"  all on target: {on} ({on / len(rows):.2e}); product of the per-prime rates {indep:.2e}; "
               f"first balanced states x product = {len(rows) * indep:.2f} expected MPFNs")
+        # Exact per-multiplier matches: expected = balanced states x prod_p P(net_p = multiplier m's power of p)
+        exp_total, parts = 0.0, []
+        for m in range(3, 14):
+            prod = 1.0
+            for i, p in enumerate(primes):
+                if p == 2:      # at a balanced state prod p^net = sigma(n)/n, which is near k, so 2's net follows from the rest
+                    continue
+                e, mm = 0, m
+                while mm % p == 0:
+                    mm //= p
+                    e += 1
+                prod *= sum(1 for b in rows if b[2][i] == e) / len(rows)
+            exp_total += len(rows) * prod
+            if len(rows) * prod >= 0.05:
+                parts.append(f"k={m}:{len(rows) * prod:.2f}")
+        print(f"  expected MPFNs by exact multiplier signature: {exp_total:.2f} ({' '.join(parts)})")
         if later:
             lp = 1.0
             for i, p in enumerate(primes):
