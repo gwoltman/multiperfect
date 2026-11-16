@@ -342,6 +342,19 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
   * Multiplier by 2^k in mpfn.db: 9 is 94% at 2^150-199 and 75% at 2^200-249 (10: 23%); 10 is 93% at 2^250-299 and
     94-97% above. `ScoreMultipliers=m1,...` scores 2 and the search primes against each multiplier's exact net powers
     (10: 2^1 5^1, others 0) and takes the minimum over the list.
+    Sweep (depth 6, production box, 12 threads; runs/multsweep), expected (exact proxy) / MPFNs found directly:
+
+    | score | 2^200 | 2^250 | 2^300 |
+    |-------|-------|-------|-------|
+    | base | 7.09 / 7 | 3.19 / 1 | 2.23 / 3 |
+    | ScoreMultipliers=10 | 6.90 / 7 | 3.07 / 1 | 2.20 / 5 |
+    | ScoreMultipliers=9,10 (closest of the two) | 7.02 / 9 | 3.07 / 1 | 2.09 / 6 |
+    | ScoreMultipliers=9\|10 (either power per prime) | 6.88 / 8 | 3.05 / 3 | |
+
+    The proxy sees no difference (all within 5%); the counts lean toward targeting (16 vs 11 found over the three
+    exponents for 9,10) but are within Poisson noise. Moving 5's target from 0 to 1 is small next to its spread at
+    balanced states (sd ~4), so the targets are not what limits the search primes; how tightly wac-a-mole steers them
+    is. A decision needs a longer paired run (e.g. 2^300..2^309, base vs 9,10).
   * `ContinueAfterBalance` (kick 1+ random moles by ±1, rebalance within the leaf's remaining SettleCount): at
     2^255..2^256, 36k extra balanced states but 949k returns to states already seen, 0 MPFNs, +6% time. Across 2^200
     and 2^250 its extra states were worth 7.6 MPFNs by the proxy and gave 0: they stay near the leaf's first state
