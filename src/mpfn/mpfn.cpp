@@ -573,6 +573,92 @@ void eatwhite (std::istream &f)
 	while (!f.eof () && isspace (f.peek ())) f.ignore ();
 }
 
+// A fast stand-in for the std::istream operations the database readers use.  MSVC's iostreams lock the stream on every
+// call, so reading the 21 MB subst.db a character at a time was most of the start-up time.  text_reader reads a whole file
+// (or parses a string), and follows istream's rules exactly: every operation fails once eof or fail is set, peek and get
+// set eof at the end, get (buf) and getline set fail when they store nothing (getline also when the line does not fit),
+// and >> skips white space and sets fail (and the value to 0) when there is no number.
+class text_reader {
+public:
+	explicit text_reader (const char *s, size_t len) : pos (s), end (s + len) {}
+	explicit text_reader (const char *s) : text_reader (s, strlen (s)) {}
+	static bool read_file (const char *filename, std::string &contents) {
+		FILE	*fd = fopen (filename, "rb");
+		if (fd == NULL) return (false);
+		char	buf[65536];
+		size_t	n;
+		contents.clear ();
+		while ((n = fread (buf, 1, sizeof (buf), fd)) > 0) contents.append (buf, n);
+		fclose (fd);
+		return (true);
+	}
+	bool eof () { return (eofbit); }
+	bool good () { return (!eofbit && !failbit); }
+	int peek () {
+		if (!good ()) { failbit = true; return (EOF); }
+		if (pos == end) { eofbit = true; return (EOF); }
+		return ((unsigned char) *pos);
+	}
+	int get () {
+		if (!good ()) { failbit = true; return (EOF); }
+		if (pos == end) { eofbit = failbit = true; return (EOF); }
+		return ((unsigned char) *pos++);
+	}
+	void ignore () {
+		if (!good ()) { failbit = true; return; }
+		if (pos == end) eofbit = true; else pos++;
+	}
+	void get (char *buf, int n, char delim) {
+		int	stored = 0;
+		if (good ()) {
+			while (stored < n - 1 && pos != end && *pos != delim) buf[stored++] = *pos++;
+			if (stored < n - 1 && pos == end) eofbit = true;
+		}
+		if (stored == 0) failbit = true;
+		buf[stored] = 0;
+	}
+	void getline (char *buf, int n, char delim = '\n') {
+		int	stored = 0, extracted = 0;
+		if (good ()) {
+			for ( ; ; ) {
+				if (pos == end) { eofbit = true; break; }
+				if (*pos == delim) { pos++; extracted++; break; }
+				if (stored == n - 1) { failbit = true; break; }
+				buf[stored++] = *pos++; extracted++;
+			}
+		}
+		if (extracted == 0) failbit = true;
+		buf[stored] = 0;
+	}
+	text_reader &operator>> (int &value) { long v; if (read_long (v)) value = (v > INT_MAX || v < INT_MIN) ? (failbit = true, v > 0 ? INT_MAX : INT_MIN) : (int) v; return (*this); }
+	text_reader &operator>> (int16_t &value) { long v; if (read_long (v)) value = (v > SHRT_MAX || v < SHRT_MIN) ? (failbit = true, v > 0 ? SHRT_MAX : SHRT_MIN) : (int16_t) v; return (*this); }
+private:
+	// Returns false when the value must be left alone (the stream was not good or ran out while skipping white space)
+	bool read_long (long &v) {
+		if (!good ()) { failbit = true; return (false); }
+		while (pos != end && isspace ((unsigned char) *pos)) pos++;
+		if (pos == end) { eofbit = failbit = true; return (false); }
+		bool	neg = false;
+		if (*pos == '+' || *pos == '-') neg = (*pos++ == '-');
+		long long acc = 0;
+		const char *digits = pos;
+		while (pos != end && isdigit ((unsigned char) *pos)) { if (acc < 1000000000000LL) acc = acc * 10 + (*pos - '0'); pos++; }
+		if (pos == end) eofbit = true;
+		if (pos == digits) { failbit = true; v = 0; return (true); }
+		acc = neg ? -acc : acc;
+		v = (acc > LONG_MAX) ? LONG_MAX : (acc < LONG_MIN) ? LONG_MIN : (long) acc;
+		if (acc > LONG_MAX || acc < LONG_MIN) failbit = true;
+		return (true);
+	}
+	const char *pos, *end;
+	bool	eofbit = false, failbit = false;
+};
+
+void eatwhite (text_reader &f)
+{
+	while (!f.eof () && isspace (f.peek ())) f.ignore ();
+}
+
 // A table to lookup the n-th set bit in a byte
 
 unsigned char bitset_lookup[256][8];
@@ -788,40 +874,20 @@ public:
 
 	// Add a small prime powers array to this one
 	void add (small_prime_powers *small) { add (this, small); }
+	// 32-bit lanes, as the original SSE code: a borrow or carry never crosses a 32-bit boundary.  AVX2, 4 words at a time.
+	static_assert (NUM_SMALL_PRIME_WORDS % 4 == 0, "add/sub assume a whole number of 256-bit vectors");
 	void add (small_prime_powers *s1, small_prime_powers *s2) {
-		d.Power128[0] = _mm_add_epi32 (s1->d.Power128[0], s2->d.Power128[0]);
-		d.Power128[1] = _mm_add_epi32 (s1->d.Power128[1], s2->d.Power128[1]);
-#if NUM_SMALL_PRIME_WORDS >= 5
-		d.Power128[2] = _mm_add_epi32 (s1->d.Power128[2], s2->d.Power128[2]);
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 7
-		d.Power128[3] = _mm_add_epi32 (s1->d.Power128[3], s2->d.Power128[3]);
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 9
-		d.Power128[4] = _mm_add_epi32 (s1->d.Power128[4], s2->d.Power128[4]);
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 11
-		d.Power128[5] = _mm_add_epi32 (s1->d.Power128[5], s2->d.Power128[5]);
-#endif
+		for (int i = 0; i < NUM_SMALL_PRIME_WORDS; i += 4)
+			_mm256_storeu_si256 ((__m256i *) &c.Power64[i], _mm256_add_epi32 (_mm256_loadu_si256 ((__m256i *) &s1->c.Power64[i]),
+											     _mm256_loadu_si256 ((__m256i *) &s2->c.Power64[i])));
 	}
 
 	// Subtract a small prime powers array from this one
 	void sub (small_prime_powers *small) { sub (this, small); }
 	void sub (small_prime_powers *s1, small_prime_powers *s2) {
-		d.Power128[0] = _mm_sub_epi32 (s1->d.Power128[0], s2->d.Power128[0]);
-		d.Power128[1] = _mm_sub_epi32 (s1->d.Power128[1], s2->d.Power128[1]);
-#if NUM_SMALL_PRIME_WORDS >= 5
-		d.Power128[2] = _mm_sub_epi32 (s1->d.Power128[2], s2->d.Power128[2]);
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 7
-		d.Power128[3] = _mm_sub_epi32 (s1->d.Power128[3], s2->d.Power128[3]);
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 9
-		d.Power128[4] = _mm_sub_epi32 (s1->d.Power128[4], s2->d.Power128[4]);
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 11
-		d.Power128[5] = _mm_sub_epi32 (s1->d.Power128[5], s2->d.Power128[5]);
-#endif
+		for (int i = 0; i < NUM_SMALL_PRIME_WORDS; i += 4)
+			_mm256_storeu_si256 ((__m256i *) &c.Power64[i], _mm256_sub_epi32 (_mm256_loadu_si256 ((__m256i *) &s1->c.Power64[i]),
+											     _mm256_loadu_si256 ((__m256i *) &s2->c.Power64[i])));
 	}
 
 	// Returns true if none of the powers are negative
@@ -1054,6 +1120,10 @@ struct prime_database_entry {
 	char	prime[4];
 };
 
+// Each prime's array of sigma chains (indexed by power), a copy of prime_database_entry::Array kept in a flat table so
+// that finding a sigma chain takes two dependent loads instead of four.
+sigma_chain **sigma_chain_rows[MAX_PRIME_DATABASE_SIZE];
+
 // This database assigns each prime number a numeric ID for more
 // efficient manipulation (the ID can be used as an array index).
 class prime_database {
@@ -1081,7 +1151,7 @@ public:
 	// Add a sigma chain to the array
 	void set_sigma_chain (ID p, int16_t pow, sigma_chain *sc);
 	// get a sigma chain from the array
-	sigma_chain *get_sigma_chain (int p, int pow) { return (Array[p]->Array[pow]); }
+	sigma_chain *get_sigma_chain (int p, int pow) { return (sigma_chain_rows[p][pow]); }
 	sigma_chain *carefully_get_sigma_chain (int p, int pow)
 		{ if (Array[p]->Array == NULL) return (NULL);
 		  if ((int16_t) pow > Array[p]->num_sigma_chains) return (NULL);
@@ -1744,6 +1814,7 @@ void prime_database::set_sigma_chain (
 		memset (Array[id]->Array, 0, size);
 		Array[id]->Array[0] = new sigma_chain (id, 0);
 		Array[id]->Array[0]->list_complete ();
+		sigma_chain_rows[id] = Array[id]->Array;
 	}
 	Array[id]->Array[pow] = sc;
 }
@@ -1939,6 +2010,30 @@ struct medium_power_counts {
 };
 static thread_local medium_power_counts medium_power_scratch;
 
+// The medium-prime list of each sigma chain of a small prime that is not searched, or NULL when the list is empty, in one
+// compact table indexed by small_medium_base[p] + power.  work_on_queue walks the lists of every small prime on each call;
+// most are empty, and finding that out through the sigma chain objects costs scattered cache misses.
+static ID **small_medium_lists;
+static int small_medium_base[NUM_SMALL_PRIMES];
+static void build_small_medium_table ()
+{
+	int	p, pow, len, total = 0;
+	for (p = SEARCH_DEPTH+1; p < NUM_SMALL_PRIMES; p++) {
+		small_medium_base[p] = total;
+		total += prime_database.get_sigma_chain_count (p) + 1 + 16;	// The row's length (set_sigma_chain pads it by 16)
+	}
+	small_medium_lists = (ID **) calloc (total, sizeof (ID *));
+	for (p = SEARCH_DEPTH+1; p < NUM_SMALL_PRIMES; p++) {
+		if (sigma_chain_rows[p] == NULL) continue;
+		len = prime_database.get_sigma_chain_count (p) + 1 + 16;
+		for (pow = 0; pow < len; pow++) {
+			sigma_chain *sc = sigma_chain_rows[p][pow];
+			if (sc != NULL && *sc->get_medium_list ()) small_medium_lists[small_medium_base[p] + pow] = sc->get_medium_list ();
+		}
+	}
+}
+static inline ID *small_medium_list (ID p, int pow) { return (small_medium_lists[small_medium_base[p] + pow]); }
+
 // Work on the resolving any conflicts in the medium powers.  Ideally all medium powers are zero or one, but sometimes a conflict occurs
 // and we must resort to higher powers.  It is important that NUM_SMALL_PRIMES is large enough so that conflicts are not too common.
 void search_state::work_on_queue (
@@ -1961,9 +2056,8 @@ void search_state::work_on_queue (
 		for (m = sc->get_medium_list (); *m; m++) medium_powers[*m]++;
 	}
 	for (p = SEARCH_DEPTH+1; p < NUM_SMALL_PRIMES; p++) {
-		if (small_powers[p] == 0) continue;
-		sc = sigma_chain_database.get_sigma_chain (p, small_powers[p]);
-		for (m = sc->get_medium_list (); *m; m++) medium_powers[*m]++;
+		if (small_powers[p] == 0 || (m = small_medium_list (p, small_powers[p])) == NULL) continue;
+		for ( ; *m; m++) medium_powers[*m]++;
 	}
 	for (it2 = medium_powers_above_one.begin(); it2 != medium_powers_above_one.end(); it2++) {
 		sc = sigma_chain_database.get_sigma_chain (it2->first, it2->second);
@@ -2059,10 +2153,10 @@ void search_state::work_on_queue (
 			sc = sigma_chain_database.get_sigma_chain (p, search_powers[p]);
 			for (m = sc->get_medium_list (); *m; m++) if (medium_powers[*m] > 1) { bitset (contributing_small_primes, p); break; }
 		}
+		// (count, not operator[]: every one of these medium primes was counted above, so it is already touched)
 		for (p = SEARCH_DEPTH+1; p < NUM_SMALL_PRIMES; p++) {
-			if (small_powers[p] == 0) continue;
-			sc = sigma_chain_database.get_sigma_chain (p, small_powers[p]);
-			for (m = sc->get_medium_list (); *m; m++) if (medium_powers[*m] > 1) { bitset (contributing_small_primes, p); break; }
+			if (small_powers[p] == 0 || (m = small_medium_list (p, small_powers[p])) == NULL) continue;
+			for ( ; *m; m++) if (medium_powers.count[*m] > 1) { bitset (contributing_small_primes, p); break; }
 		}
 	}
 
@@ -2769,7 +2863,7 @@ void search_state::finish_search ()
 
 		// Parse the MPFN we were trying to find
 		std::map<ID,short,primeDBclasscomp> mpfn_powers;
-		std::istrstream s2 (ctx->refind_mpfn);
+		text_reader s2 (ctx->refind_mpfn);
 		for ( ; ; ) {
 			char	buf[1000];
 			char	*bufp;
@@ -3270,6 +3364,7 @@ int __cdecl main (int argc, char *argv[])
 
 	std::cout << "Processing the sigma chains database.\n" << std::flush;
 	readSigmaChainsDatabase ();
+	build_small_medium_table ();
 
 // Read fitted pruning statistics if requested
 
@@ -3480,8 +3575,11 @@ int readHeuristicsFile (
 void readSigmaChainsDatabase ()
 {
 	ID	id;
-	std::ifstream f ("chains" STRINGIFY(NUM_SMALL_PRIMES) ".db");
-	if (!f) { std::cout << "\nCannot open " "chains" STRINGIFY(NUM_SMALL_PRIMES) ".db" "\n"; exit (1); }
+	std::string contents;
+	if (!text_reader::read_file ("chains" STRINGIFY(NUM_SMALL_PRIMES) ".db", contents)) {
+		std::cout << "\nCannot open " "chains" STRINGIFY(NUM_SMALL_PRIMES) ".db" "\n"; exit (1);
+	}
+	text_reader f (contents.data (), contents.size ());
 
 // Construct a new sigma chain object
 
@@ -3612,8 +3710,9 @@ void readSigmaChainsDatabase ()
 void readSubstitutionDatabase ()
 {
 	int	num_substs = 0;
-	std::ifstream f ("subst.db");
-	if (!f) { std::cout << "\nCannot open subst.db\n"; exit (1); }
+	std::string contents;
+	if (!text_reader::read_file ("subst.db", contents)) { std::cout << "\nCannot open subst.db\n"; exit (1); }
+	text_reader f (contents.data (), contents.size ());
 	ID	primes[200];
 	int16_t pow1[200];
 	int16_t pow2[200];
@@ -3717,7 +3816,9 @@ void readSubstitutionDatabase ()
 
 void readMpfnDatabase ()
 {
-	std::ifstream f ("mpfn.srt");
+	std::string contents;
+	text_reader::read_file ("mpfn.srt", contents);		// (a missing file reads as empty, as the ifstream did)
+	text_reader f (contents.data (), contents.size ());
 	std::cout << "Processing the MPFN database" << std::flush;
 	memset (KNOWN_MPFNS, 0, 8000 * 20 * sizeof (short));
 
@@ -3734,7 +3835,7 @@ void readMpfnDatabase ()
 		if (f.eof ()) break;
 		f.getline (line, sizeof (line), '\n');
 		if (line[0] == 0) break;
-		std::istrstream s2 (line);
+		text_reader s2 (line);
 		for ( ; ; ) {
 			char	buf[80];
 			char	*bufp;
@@ -3775,7 +3876,7 @@ void verifyLine (
 // Process a line - it should look like this:
 //	2.36 3.11 5.2 7.8 13.2 17 19.2 31.2 37.2 61 67 73 83 127
 
-	std::istrstream s2 (line);
+	text_reader s2 (line);
 	for ( ; ; ) {
 		char	buf[1000], *bufp;
 		ID	p;
@@ -3817,8 +3918,9 @@ void verifyMpfnDatabase ()
 	int	count[14] = {0};
 	int	total;
 
-	std::ifstream f ("mpfn.srt");
-	if (!f) { std::cout << "Cannot open mpfn.srt\n"; exit (1); }
+	std::string contents;
+	if (!text_reader::read_file ("mpfn.srt", contents)) { std::cout << "Cannot open mpfn.srt\n"; exit (1); }
+	text_reader f (contents.data (), contents.size ());
 
 // Loop until entire database is processed
 
@@ -3878,8 +3980,9 @@ void verifyMpfnDatabase ()
 void refindMpfnDatabase ()
 {
 	int	count = 0, pruned = 0, looped = 0;
-	std::ifstream f ("mpfn.srt");
-	if (!f) { std::cout << "Cannot open mpfn.srt\n"; exit (1); }
+	std::string contents;
+	if (!text_reader::read_file ("mpfn.srt", contents)) { std::cout << "Cannot open mpfn.srt\n"; exit (1); }
+	text_reader f (contents.data (), contents.size ());
 
 // Loop until entire database is processed
 
@@ -3920,7 +4023,7 @@ void refindMpfnDatabase ()
 
 // Process the power of two
 
-		std::istrstream s2 (main_context.refind_mpfn);
+		text_reader s2 (main_context.refind_mpfn);
 		eatwhite (s2);
 		s2.ignore ();
 		if (s2.peek () == '.') {
