@@ -150,6 +150,8 @@ def main():
     ap.add_argument("--html", type=Path)
     ap.add_argument("--zprune", metavar="P1,P2,...", help="ZPrune coverages (percent) per depth: report the share of known "
                     "MPFNs a search of that depth keeps")
+    ap.add_argument("--leaf-min", type=float, metavar="C", help="with --zprune: also drop leaves inside coverage C "
+                    "(ZPruneLeafMin), keeping only the band between C and the last ZPrune value")
     args = ap.parse_args()
     hs.TRAIN = args.train
 
@@ -213,11 +215,14 @@ def main():
         cov = [float(x) for x in args.zprune.split(",")]
         depth = len(cov)
         r2 = [chi2_quantile(c / 100, j) for j, c in enumerate(cov, start=1)]
+        leaf_min = chi2_quantile(args.leaf_min / 100, depth) if args.leaf_min else 0.0
         kept = 0
         for i in by_mpfn:
-            if all(j in by_mpfn[i] and sum(z * z for z in by_mpfn[i][j][1]) <= r2[j - 1] for j in range(1, depth + 1)):
+            if all(j in by_mpfn[i] and sum(z * z for z in by_mpfn[i][j][1]) <= r2[j - 1] for j in range(1, depth + 1)) \
+                    and sum(z * z for z in by_mpfn[i][depth][1]) > leaf_min:
                 kept += 1
-        print(f"\nZPrune {args.zprune} (cutoffs {', '.join(f'{x:.2f}' for x in r2)}): a depth-{depth} search keeps "
+        band = f", leaves above {args.leaf_min:g}% ({leaf_min:.2f})" if args.leaf_min else ""
+        print(f"\nZPrune {args.zprune} (cutoffs {', '.join(f'{x:.2f}' for x in r2)}{band}): a depth-{depth} search keeps "
               f"{kept} of {total} known MPFNs ({100*kept/total:.1f}%)")
         for j in range(1, depth + 1):
             alone = sum(1 for i in by_mpfn if j in by_mpfn[i] and sum(z * z for z in by_mpfn[i][j][1]) <= r2[j - 1])

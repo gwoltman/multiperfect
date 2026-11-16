@@ -245,6 +245,10 @@ float	HSEARCH_HI[MAX_SEARCH_DEPTH];
 int	ZPRUNING = FALSE;
 float	ZPRUNE_COVERAGE[MAX_SEARCH_DEPTH+1];
 float	ZPRUNE_R2[MAX_SEARCH_DEPTH+1];
+// ZPruneLeafMin=c: at the last search depth also drop leaves with sum z^2 at or below the chi-square quantile for c, so
+// wac-a-mole runs only on the band of leaves between coverage c and ZPruneN (the less likely ones past searches skipped)
+float	ZPRUNE_LEAF_MIN = 0.0f;
+float	ZPRUNE_LEAF_MIN_R2 = 0.0f;
 int	PRUNE_STATS = FALSE;		// PruneStats=1: print nodes tested/kept per depth and the CPU split per 2^k
 int	HEURISTICS_BEFORE_PREP = FALSE;
 int	STRATEGY = 1;
@@ -2506,6 +2510,7 @@ bool search_state::test_heuristics (
 			sum += z * z;
 			if (sum > ZPRUNE_R2[search_depth]) return (FALSE);
 		}
+		if (search_depth == SEARCH_DEPTH && sum <= ZPRUNE_LEAF_MIN_R2) return (FALSE);
 		ctx->stats.kept[search_depth]++;
 		return (TRUE);
 	}
@@ -3384,6 +3389,17 @@ int __cdecl main (int argc, char *argv[])
 		if (ZPRUNE_COVERAGE[i] <= 0.0f || ZPRUNE_COVERAGE[i] >= 100.0f) { std::cout << "ZPrune values must be between 0 and 100\n"; return (1); }
 		ZPRUNE_R2[i] = (float) chi2_quantile (ZPRUNE_COVERAGE[i] / 100.0, i);
 	}
+	{	char	value[20];
+		IniGetString (INI_FILE, "ZPruneLeafMin", value, sizeof (value), NULL);
+		if (value[0]) {
+			ZPRUNE_LEAF_MIN = (float) atof (value);
+			if (!ZPRUNING || ZPRUNE_LEAF_MIN <= 0.0f || ZPRUNE_LEAF_MIN >= ZPRUNE_COVERAGE[SEARCH_DEPTH]) {
+				std::cout << "ZPruneLeafMin needs ZPrune values and must be between 0 and ZPrune" << SEARCH_DEPTH << "\n";
+				return (1);
+			}
+			ZPRUNE_LEAF_MIN_R2 = (float) chi2_quantile (ZPRUNE_LEAF_MIN / 100.0, SEARCH_DEPTH);
+		}
+	}
 	PRUNE_STATS = IniGetInt (INI_FILE, "PruneStats", 0);
 	SEMI_SETTLE_COUNT = IniGetInt (INI_FILE, "SemiSettleCount", SEMI_SETTLE_COUNT);
 	SETTLE_COUNT = IniGetInt (INI_FILE, "SettleCount", SETTLE_COUNT);
@@ -3494,6 +3510,8 @@ int __cdecl main (int argc, char *argv[])
 		if (ZPRUNING) {
 			std::cout << " sum-of-z^2 (cutoffs";
 			for (i = 1; i <= SEARCH_DEPTH; i++) std::cout << ' ' << std::setprecision (3) << ZPRUNE_R2[i];
+			if (ZPRUNE_LEAF_MIN > 0.0f)
+				std::cout << "; leaves only above " << ZPRUNE_LEAF_MIN << "%, " << ZPRUNE_LEAF_MIN_R2;
 			std::cout << std::setprecision (6) << ")";
 		}
 		if (STRATEGY == 1)

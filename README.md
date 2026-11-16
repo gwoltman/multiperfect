@@ -103,6 +103,9 @@ reports it exactly). Levels left out use 99.9. `PruneN` is ignored while any
 ZPrune is set; note that without ZPrune, `PruneN` at the last search depth is
 ignored too and `DefaultPrune` applies. `PruneStats=1` adds a line per 2^k with
 the nodes kept/tested at each depth and the share of CPU spent walking the tree.
+`ZPruneLeafMin=c` (with ZPrune set) also drops leaves at or inside coverage c, so wac-a-mole runs only on
+the band between c and the last ZPrune value, e.g. `ZPrune6=80` with `ZPruneLeafMin=60` searches the 60-80% shell
+that searches of the most likely leaves skipped (`zsq_stats.py --zprune ... --leaf-min 60` gives its share).
 
 `Threads=N` in `mpfn.ini` runs the search on N worker threads (default 1, the
 original sequential search). Each node of the search tree at depth `SplitDepth`
