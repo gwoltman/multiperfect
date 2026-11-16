@@ -107,6 +107,16 @@ the nodes kept/tested at each depth and the share of CPU spent walking the tree.
 the band between c and the last ZPrune value, e.g. `ZPrune6=80` with `ZPruneLeafMin=60` searches the 60-80% shell
 that searches of the most likely leaves skipped (`zsq_stats.py --zprune ... --leaf-min 60` gives its share).
 
+`ContinueAfterBalance=N` (default 0): when wac-a-mole balances the middle primes
+but the result is not an MPFN (and no substitution makes one), change the power
+of k random wac-a-mole primes by one and rebalance, up to N more times, using the
+steps of the leaf's SettleCount that are left (k grows when it lands on a
+balanced state it has already seen). A line per 2^k reports the extra balanced
+states and MPFNs. `DataLog=file` writes every balanced state (B lines: net
+powers of 2 and the search primes) and, for 1 leaf in `DataTrajSample` (default
+64), its wac-a-mole trajectory every `DataTrajEvery` (10) steps (T lines) and
+outcome (E lines), for fitting the scoring function.
+
 `Threads=N` in `mpfn.ini` runs the search on N worker threads (default 1, the
 original sequential search). Each node of the search tree at depth `SplitDepth`
 (default 5, capped below `SearchDepth`) is a separate unit of work with its own
