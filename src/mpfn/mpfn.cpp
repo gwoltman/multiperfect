@@ -291,6 +291,34 @@ int	DATA_TRAJ_EVERY = 10;		// DataTrajEvery: one T line per this many steps
 char	NEAR_MISS_LOG[260] = {0};	// If set, write the final state of wac-a-mole runs that came close to this file
 int	NEAR_MISS_MAX = 6;		// ... those whose deficit (distance from an MPFN, see deficit ()) is at most this
 int	SEARCH_WEIGHTS[MAX_SEARCH_DEPTH+1] = {0};	// SearchWeights: score weight of each search prime's imbalance
+// The score of each search prime's net power (and of 2's), as a table indexed by net + SCORE_TABLE_HALF.  cost = w * off +
+// ScoreQuad * off^2, where off is how far the net lies outside the prime's target: 0..Weight2Max for 2; with ScoreBand=1
+// the powers an MPFN's multiplier can leave (3: 0..2, 5 to 17: 0..1), otherwise exactly 0.  The defaults give the
+// original w * |net| (and Weight2's band for 2).
+int	SCORE_BAND = 0;
+int	SCORE_QUAD = 0;
+#define SCORE_TABLE_HALF 256
+int	SCORE_TABLE[MAX_SEARCH_DEPTH+1][2*SCORE_TABLE_HALF];
+extern int WEIGHT2, WEIGHT2_MAX;
+static int search_prime_cost (int p, int net)
+{
+	static const int band_hi[] = {0, 2, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0};	// IDs 1.. = 3, 5, 7, 11, 13, 17, 19, ...
+	int	lo = 0, hi, w;
+	if (p == 0) hi = WEIGHT2_MAX, w = WEIGHT2;
+	else hi = SCORE_BAND ? band_hi[p] : 0, w = SEARCH_WEIGHTS[p];
+	int	off = net < lo ? lo - net : net > hi ? net - hi : 0;
+	return (w * off + (p ? SCORE_QUAD * off * off : 0));
+}
+static void build_score_table ()
+{
+	for (int p = 0; p <= MAX_SEARCH_DEPTH; p++)
+		for (int i = 0; i < 2*SCORE_TABLE_HALF; i++) SCORE_TABLE[p][i] = search_prime_cost (p, i - SCORE_TABLE_HALF);
+}
+static inline int search_score (int p, int net)
+{
+	unsigned int i = (unsigned int) (net + SCORE_TABLE_HALF);
+	return (i < 2*SCORE_TABLE_HALF ? SCORE_TABLE[p][i] : search_prime_cost (p, net));
+}
 int	CUSTOM_SEARCH_WEIGHTS = FALSE;	// ... if set; otherwise default_search_weights for the search depth
 int	WEIGHT2 = 1;			// Weight2: score weight of the net power of 2 lying outside 0..WEIGHT2_MAX
 int	WEIGHT2_MAX = 3;		// Weight2Max: the largest net power of 2 not penalized (the multiplier's power of 2)
@@ -1068,12 +1096,9 @@ public:
 
 		// Adjust the score for search powers that are out of whack for generating an MPFN.
 		// Reward search primes close to balance (weights from SearchWeights or default_search_weights)
-		for (int p = 1; p <= SEARCH_DEPTH; p++) score += abs (s->get (p)) * SEARCH_WEIGHTS[p];
-		// The power of 2 (Weight2, default 0): its net power may be the multiplier's 0..WEIGHT2_MAX, not more or less
-		if (WEIGHT2) {
-			int	n2 = s->get2 ();
-			score += WEIGHT2 * (n2 < 0 ? -n2 : (n2 > WEIGHT2_MAX ? n2 - WEIGHT2_MAX : 0));
-		}
+		// and the power of 2 (Weight2): table lookups, see search_prime_cost
+		for (int p = 1; p <= SEARCH_DEPTH; p++) score += search_score (p, s->get (p));
+		if (WEIGHT2) score += search_score (0, s->get2 ());
 
 		// If we've jacked up the power of one exponent (HYPERPOWER), then give
 		// extra weight to how far out of balance this exponent is.  But once we
@@ -3541,6 +3566,9 @@ int __cdecl main (int argc, char *argv[])
 	NEAR_MISS_MAX = IniGetInt (INI_FILE, "NearMissMax", NEAR_MISS_MAX);
 	WEIGHT2 = IniGetInt (INI_FILE, "Weight2", WEIGHT2);
 	WEIGHT2_MAX = IniGetInt (INI_FILE, "Weight2Max", WEIGHT2_MAX);
+	SCORE_BAND = IniGetInt (INI_FILE, "ScoreBand", 0);
+	SCORE_QUAD = IniGetInt (INI_FILE, "ScoreQuad", 0);
+	build_score_table ();
 	BEST_FIRST = IniGetInt (INI_FILE, "BestFirst", 0);
 	{ char buf4[20]; IniGetString (INI_FILE, "BestFirstFraction", buf4, sizeof (buf4), "1.0"); BEST_FIRST_FRACTION = (float) atof (buf4); }
 	THREADS = IniGetInt (INI_FILE, "Threads", 1);
