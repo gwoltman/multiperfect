@@ -184,6 +184,9 @@ Baseline (MSVC 14.44 /O2 /arch:AVX2, this machine):
     10 semi picks, 1/20 of a work_on_queue. work_on_semis is still ~49%, mostly the dependent chain random pick →
     bit scan → chain lookup → vector update; the RNG draws are part of the output, so bit-exact changes can't skip
     any of it. Further large gains need behaviour changes judged by recall per CPU second.
+  - AVX-512 retested on this Zen 5 (Ryzen 9 9955HX): `/arch:AVX512` alone is the same speed as AVX2 (40.7 s vs
+    40.3 s), and hand-coded 512-bit add/sub, semi-block compare and nonzero scan are ~5% slower (42.5 s). The small-
+    prime vector is 96 bytes (1.5 zmm) and these loops are latency-bound, not width-bound. Not adopted.
 
 **Phase 3 — algorithm** (measured against refind rates on the known database)
 
