@@ -462,6 +462,17 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     2^300, and MPFNs never found in 60 passes 180 -> 71 and 151 -> 62. Little change below 2^200. Fewer finds per
     CPU-hour, but many "unfindable" high MPFNs only need more steps: an adaptive budget (extend leaves that are
     close to balancing) is the next experiment.
+  * But restarts do as well as long runs. Per MPFN, with independent seeds, the chance of finding it with an equal
+    budget of 30000 steps per leaf: 30 x 1000 / 10 x 3000 / 3 x 10000 = 0.495 / 0.538 / 0.535 at 2^250..299,
+    0.385 / 0.432 / 0.435 above 2^300, and 1000 steps slightly ahead below 2^200. SettleCount 3000 is about optimal
+    at high 2^k; the gain above is just more steps per leaf, which repeated searches with new seeds give equally.
+    Over 500 seeds only 31 MPFNs at 2^250..299 and 29 above 2^300 were never found.
+  * The random stream is not the problem: wac-a-mole draws from a fixed 2048-byte table (randoms255) that a run
+    cycles through several times, but giving each stream its own 64-bit LCG instead (tried, not kept) left P(find)
+    unchanged in every band (0.172 vs 0.173 at 2^250..299, 60 seeds). Different RandomSeeds build different tables,
+    so repeated searches are independent.
+  * So the lever at high 2^k is the per-run success rate (0.17 at 2^250..299 even from the right leaf), i.e. a
+    better move rule, not the budget or the randomness.
 
 **Phase 4 — GPU** (experimental)
 * Only after phase 2's dense, map-free state: one warp per walker, chain DB in L2/shared. Search tree branchiness makes this a research item, not a sure win.
