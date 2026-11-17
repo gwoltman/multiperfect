@@ -513,6 +513,15 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
   * On all MPFNs: N=10 at 2^150..2^249 +5.9 points (never 84 -> 18), but at 2^250..2^300 N=10/25/50/100 =
     -7.8/-2.3/-0.7/-0.5. So PerturbateLow=10 below 2^250 only. Whole database, 24 seeds: depth 5/6/7/8 +3.5/+3.3/
     +3.5/+5.2 points, never re-found 1152 -> 778, 557 -> 339, 188 -> 63, 299 -> 76, same CPU. Now the default.
+  * Bug found in a search log: a kick (+3) to a power past the chain database ended the whole wac-a-mole run
+    (dozens of "Sigma chain not found" lines per second at effective 2^120). Kicks to a missing chain are now
+    skipped. The limit is now on the effective power of 2 (213 = 2^250), as for every 2^k-dependent setting.
+    Rechecked, whole database: depth 6 +3.2 (never 557 -> 330), depth 8 +5.5 (299 -> 61).
+  * Above the limit, hard set = the 192 MPFNs at effective 2^214..2^280 (2^245..2^444) a depth-6 pass finds at most
+    5% of the time (73 never in 40). Perturbate 10/25/100, and PerturbateAfter 1000/2000 (no kicks before step S),
+    all within +-0.6 points of no kicks (0.041, s.e. 0.3-0.5). SettleCount 10000 0.126, with kicks every 10/25/100
+    after step 3000 0.119/0.125/0.130: the same as 3.3 passes of 3000 (0.13). These MPFNs are not stuck; they only
+    need more tries, and kicks neither help nor (now) hurt them.
   * Left: the ~18 MPFNs above 2^250 not found in 40 x 30000 steps, and the ~100 below 2^100 still never found at
     N=5 (many share their leaf with another MPFN that wins).
 

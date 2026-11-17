@@ -260,10 +260,13 @@ int	SETTLE_COUNT = 300;
 int	BIG_SETTLE_COUNT = 20;
 int	CONFLICT_CHECK_COUNT = 30;
 int	PERTURBATE = 0x3FFF;
-// PerturbateLow=N (default 10, 0 = off): below 2^PerturbateLowLimit (default 250) use Perturbate=N.  Frequent forced kicks free hard MPFNs at
-// small 2^k (trapped near another balanced state) but slightly hurt the common ones at large 2^k (docs/PLAN.md).
+// PerturbateLow=N (default 10, 0 = off): below effective 2^PerturbateLowLimit (default 213, i.e. 2^250; the effective
+// power of 2 is what is left to generate after 2's sigma chain) use Perturbate=N.  Frequent forced kicks free hard MPFNs
+// at small 2^k (trapped near another balanced state) but slightly hurt the common ones at large 2^k (docs/PLAN.md).
+// PerturbateAfter=S: no kicks during a wac-a-mole run's first S steps.
 int	PERTURBATE_LOW = 10;
-int	PERTURBATE_LOW_LIMIT = 250;
+int	PERTURBATE_LOW_LIMIT = 213;
+int	PERTURBATE_AFTER = 0;
 int	FIRST_BEST_TRIALS = 3;
 int	SEARCH_LOOPS = 1;
 int	MUST_FIX_SELF = 1;
@@ -1497,6 +1500,7 @@ public:
 	int	data_step_base = 0;			// ... steps used before the current wac_a_mole call
 	void data_nets (std::ostream &os);
 	int	wam_count = 0;				// wac_a_mole's steps left when it returned
+	int	effective_pow2 = 0;			// Powers of 2 left to generate after 2's sigma chain (set by add2)
 	int	trace_min = 1 << 30, trace_min_step = 0;	// RefindTrace: closest distance to the target's small powers, and when
 	int	trace_distance ();
 	bool	kick_balanced_state (int k);
@@ -2616,7 +2620,8 @@ void search_state::add2 (sigma_chain *sc)
 	net_powers[0] = *sc->get_small_powers ();
 	search_powers[0] = sc->get_power ();
 	search_depth = 0;
-	select_auto_multipliers (-net_powers[0].get2 ());
+	effective_pow2 = -net_powers[0].get2 ();
+	select_auto_multipliers (effective_pow2);
 }
 
 // Add next search power sigma chain to the search state.  Used in refinding and charting -- not for a normal search
@@ -3328,8 +3333,8 @@ int search_state::wac_a_mole (
 
 // Do a number of passes, picking a random exponent to correct
 
-	int	perturbate = (PERTURBATE_LOW && search_powers[0] < PERTURBATE_LOW_LIMIT) ? PERTURBATE_LOW : PERTURBATE;
-	perturbate_count = perturbate;
+	int	perturbate = (PERTURBATE_LOW && effective_pow2 < PERTURBATE_LOW_LIMIT) ? PERTURBATE_LOW : PERTURBATE;
+	perturbate_count = perturbate + PERTURBATE_AFTER;
 	conflict_count = locked ? 1 : CONFLICT_CHECK_COUNT;
 	for (count = settle; ; count--) {
 		if (ctx->leaf_log) note_progress (settle - count, score1), note_state ();
@@ -3415,7 +3420,7 @@ int search_state::wac_a_mole (
 
 			// Introduce a random perturbation.  This might knock us out of a loop and perhaps set us on course to find a real solution.
 			if (--perturbate_count == 0) {
-				more_power = 3;
+				if (prime_database.carefully_get_sigma_chain (p, old_power + 3) != NULL) more_power = 3;	// A kick past the chain database would end the run
 				perturbed = true;
 				perturbate_count = perturbate;
 			}
@@ -3470,7 +3475,7 @@ int search_state::wac_a_mole (
 
 			bool	perturbed = false;
 			if (--perturbate_count == 0) {
-				more_power = 3;
+				if (prime_database.carefully_get_sigma_chain (p, old_power + 3) != NULL) more_power = 3;	// A kick past the chain database would end the run
 				perturbed = true;
 				perturbate_count = perturbate;
 			}
@@ -3690,7 +3695,8 @@ int __cdecl main (int argc, char *argv[])
 	CONFLICT_CHECK_COUNT = IniGetInt (INI_FILE, "ConflictCheckCount", CONFLICT_CHECK_COUNT);
 	PERTURBATE = IniGetInt (INI_FILE, "Perturbate", PERTURBATE);
 	PERTURBATE_LOW = IniGetInt (INI_FILE, "PerturbateLow", 10);
-	PERTURBATE_LOW_LIMIT = IniGetInt (INI_FILE, "PerturbateLowLimit", 250);
+	PERTURBATE_LOW_LIMIT = IniGetInt (INI_FILE, "PerturbateLowLimit", 213);
+	PERTURBATE_AFTER = IniGetInt (INI_FILE, "PerturbateAfter", 0);
 	FIRST_BEST_TRIALS = IniGetInt (INI_FILE, "FirstBestTrials", 3);
 	MAX_WORSE_SCORE = IniGetInt (INI_FILE, "MaxWorseScore", 10);
 	MUST_FIX_SELF = IniGetInt (INI_FILE, "MustFixSelf", 0);

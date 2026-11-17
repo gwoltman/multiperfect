@@ -107,10 +107,12 @@ the search-prime terms above. `MoleWeight` defaults to 2 at `SearchDepth` 7 or l
 MPFNs at 2^250..2^300 at depths 5 and 6 and uses slightly less CPU, and to 1 (the original) at depth 8, where 2 is
 slightly worse.
 `Perturbate=N` forces a random overshoot (+3 powers) every N wac-a-mole steps (default 16383, never within
-SettleCount). `PerturbateLow=N` (default 10; 0 turns it off) uses N instead below 2^`PerturbateLowLimit`
-(default 250). Frequent kicks free MPFNs that wac-a-mole otherwise almost never reaches at small 2^k: whole-database
-refind recall rises 3-5 points at depths 5-8 (at depth 8, MPFNs never re-found in 24 passes fall from 299 to 76) at
-no extra CPU. Above 2^250 they slightly hurt, so they are off there.
+SettleCount; a kick to a power with no sigma chain is skipped). `PerturbateLow=N` (default 10; 0 turns it off) uses N
+instead below effective power of 2 `PerturbateLowLimit` (default 213, which is 2^250; the effective power is what is
+left to generate after 2's sigma chain). Frequent kicks free MPFNs that wac-a-mole otherwise almost never reaches at
+small 2^k: whole-database refind recall rises 3-5 points at depths 5-8 (at depth 8, MPFNs never re-found in 24
+passes fall from 299 to 61) at no extra CPU. Above that they do not help, even late in a run (`PerturbateAfter=S`
+holds kicks off for a run's first S steps), so they are off there.
 
 `ZPrune1=c1` … `ZPruneN=cN` (percent) switch pruning from the per-prime box
 (`PruneN`: every search prime within PruneN standard deviations) to a sum-of-z²
