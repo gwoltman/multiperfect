@@ -260,6 +260,10 @@ int	SETTLE_COUNT = 300;
 int	BIG_SETTLE_COUNT = 20;
 int	CONFLICT_CHECK_COUNT = 30;
 int	PERTURBATE = 0x3FFF;
+// PerturbateLow=N (default 10, 0 = off): below 2^PerturbateLowLimit (default 250) use Perturbate=N.  Frequent forced kicks free hard MPFNs at
+// small 2^k (trapped near another balanced state) but slightly hurt the common ones at large 2^k (docs/PLAN.md).
+int	PERTURBATE_LOW = 10;
+int	PERTURBATE_LOW_LIMIT = 250;
 int	FIRST_BEST_TRIALS = 3;
 int	SEARCH_LOOPS = 1;
 int	MUST_FIX_SELF = 1;
@@ -3324,7 +3328,8 @@ int search_state::wac_a_mole (
 
 // Do a number of passes, picking a random exponent to correct
 
-	perturbate_count = PERTURBATE;
+	int	perturbate = (PERTURBATE_LOW && search_powers[0] < PERTURBATE_LOW_LIMIT) ? PERTURBATE_LOW : PERTURBATE;
+	perturbate_count = perturbate;
 	conflict_count = locked ? 1 : CONFLICT_CHECK_COUNT;
 	for (count = settle; ; count--) {
 		if (ctx->leaf_log) note_progress (settle - count, score1), note_state ();
@@ -3412,7 +3417,7 @@ int search_state::wac_a_mole (
 			if (--perturbate_count == 0) {
 				more_power = 3;
 				perturbed = true;
-				perturbate_count = PERTURBATE;
+				perturbate_count = perturbate;
 			}
 
 			// A negative new power indicates the middle primes are out of balance.  For example, if work_on_queue added 331^2 sigma chain
@@ -3467,7 +3472,7 @@ int search_state::wac_a_mole (
 			if (--perturbate_count == 0) {
 				more_power = 3;
 				perturbed = true;
-				perturbate_count = PERTURBATE;
+				perturbate_count = perturbate;
 			}
 
 // A negative new power indicates the middle primes are out of balance (see above).
@@ -3510,7 +3515,7 @@ int search_state::wac_a_mole (
 			// Force using a perturbation
 			if (perturbate_count == 0) {
 				use_it = TRUE;
-				perturbate_count = PERTURBATE;
+				perturbate_count = perturbate;
 			}
 			// If there are no other primes to try -- use this change
 			else if (score1.get_num_needing_work () == 0)
@@ -3684,6 +3689,8 @@ int __cdecl main (int argc, char *argv[])
 	BIG_SETTLE_COUNT = IniGetInt (INI_FILE, "BigSettleCount", BIG_SETTLE_COUNT);
 	CONFLICT_CHECK_COUNT = IniGetInt (INI_FILE, "ConflictCheckCount", CONFLICT_CHECK_COUNT);
 	PERTURBATE = IniGetInt (INI_FILE, "Perturbate", PERTURBATE);
+	PERTURBATE_LOW = IniGetInt (INI_FILE, "PerturbateLow", 10);
+	PERTURBATE_LOW_LIMIT = IniGetInt (INI_FILE, "PerturbateLowLimit", 250);
 	FIRST_BEST_TRIALS = IniGetInt (INI_FILE, "FirstBestTrials", 3);
 	MAX_WORSE_SCORE = IniGetInt (INI_FILE, "MaxWorseScore", 10);
 	MUST_FIX_SELF = IniGetInt (INI_FILE, "MustFixSelf", 0);

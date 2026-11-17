@@ -500,6 +500,21 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
   +2.7. Other benches (40 seeds, MoleWeight 2 / 3): depth 5 at 2^250..2^300 +2.8/+3.7 (0.171 base), depth 7 there
   +1.1/+0.7 (0.710), depth 6 at 2^150..2^249 -0.1/-1.2 (0.803), depth 8 at 2^150..2^300 -1.2 (0.763). Default is
   now MoleWeight 2 for SearchDepth <= 7 and 1 at depth 8; only the refind_d6 golden changed.
+* **Hard MPFNs and forced kicks (Nov 17, 2026).** Hard set: the 683 known MPFNs a depth-6 refind pass finds at most
+  5% of the time (40 seeds; 479 never), every multiplier and 2^k (runs/hardset). 18 strategies on it, 40 seeds each;
+  the baseline on fresh seeds (0.019) matched, so selection bias is small. Strategy 1/3 worse, Strategy 2,
+  MoleWeight 1/4, ScoreMultipliers 0, MaxWorseScore 3/25, FirstBestTrials 1/6, ConflictCheckCount 5/80 within
+  +-0.7 points; LinearPasses 3 (a random start) +0.7, ContinueAfterBalance 8 +0.9. Perturbate (a forced +3 move
+  every N steps; the default 16383 never fires in 3000 steps) is the big one: N = 1000/400/200/100/50/25/15/10/5
+  gives 0.032/0.043/0.056/0.073/0.090/0.113/0.134/0.156/0.193 per pass.
+  * Two regimes. Below 2^250 kicks free the hard MPFNs (2^100..2^199: 0.013 -> 0.46 at N=5; never 137 -> 12) and long
+    runs do not (SettleCount 30000: 0.043). From 2^250 up kicks do nothing and SettleCount 30000 does (0.04 -> 0.30
+    per run, never 84 -> 18): there the hard ones are just rare, like the common ones.
+  * On all MPFNs: N=10 at 2^150..2^249 +5.9 points (never 84 -> 18), but at 2^250..2^300 N=10/25/50/100 =
+    -7.8/-2.3/-0.7/-0.5. So PerturbateLow=10 below 2^250 only. Whole database, 24 seeds: depth 5/6/7/8 +3.5/+3.3/
+    +3.5/+5.2 points, never re-found 1152 -> 778, 557 -> 339, 188 -> 63, 299 -> 76, same CPU. Now the default.
+  * Left: the ~18 MPFNs above 2^250 not found in 40 x 30000 steps, and the ~100 below 2^100 still never found at
+    N=5 (many share their leaf with another MPFN that wins).
 
 **Phase 4 — GPU** (experimental)
 * Only after phase 2's dense, map-free state: one warp per walker, chain DB in L2/shared. Search tree branchiness makes this a research item, not a sure win.
