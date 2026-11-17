@@ -526,6 +526,12 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     Hard set (479, 40 seeds; no kicks 0.009): a = 1/2/3/4/5/6/8 = 0.108/0.185/0.208/0.215/0.198/0.195/0.197,
     random 1..3 0.187, 1..6 0.216. All 2587 MPFNs at effective 100..212 (24 seeds; no kicks 0.797): 0.849/0.861/
     0.860/0.854/0.847/0.849/0.803, random 0.862/0.859. +3, the original amount, is as good as any; kept.
+  * Why kicks do nothing above effective 213 (+2 or +1 every 100, +2 every 25: +0.4/+0.3/+0.2, s.e. 0.3). Not
+    missing chains: wac-a-mole primes have chains to powers 10..58 with no gaps, and +1..+3 from any known MPFN's
+    powers always has one. The hard MPFNs fail differently. Below 213 (no kicks, one pass) a failing run is caught in
+    a cycle: 121 distinct states in 3000 steps, 2120 revisits, 20% end balanced at another state, closest approach
+    10. At 214..280 it is a free random walk: 2988 distinct states, 12 revisits, 1% balanced elsewhere, closest
+    approach 23. A kick breaks a cycle; it adds nothing to a walk that never repeats.
   * Left: the ~18 MPFNs above 2^250 not found in 40 x 30000 steps, and the ~100 below 2^100 still never found at
     N=5 (many share their leaf with another MPFN that wins).
 
