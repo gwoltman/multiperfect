@@ -352,6 +352,43 @@ static void build_multiplier_tables ()
 		for (int p = 0; p <= MAX_SEARCH_DEPTH; p++)
 			for (int i = 0; i < 2*SCORE_TABLE_HALF; i++) SCORE_MTABLE[mi][p][i] = multiplier_cost (mi, p, i - SCORE_TABLE_HALF);
 }
+// ScoreMultipliers=auto (the default): the multipliers of the known MPFNs by effective power of 2 (the power of 2 still to
+// generate after 2's sigma chain), from tools/multiplier_map.py (window +-8): one multiplier where it has more than 75% of
+// the known MPFNs nearby, else the top two combined ("m1|m2").  Few MPFNs are known above effective 2^333.
+int	SCORE_AUTO = TRUE;
+struct auto_multiplier_range { int lo, hi, m1, m2; };
+static const auto_multiplier_range AUTO_MULTIPLIERS[] = {
+	{0, 2, 3, 4},		// 1 known: k=4
+	{3, 10, 4, 5},		// 29 known: k=3:14% k=4:72% k=5:14%
+	{11, 13, 4, 6},		// 9 known: k=3:11% k=4:22% k=5:67%
+	{14, 22, 5, 6},		// 69 known: k=4:17% k=5:32% k=6:49%
+	{23, 26, 6, 0},		// 104 known: k=5:6% k=6:94%
+	{27, 39, 6, 7},		// 199 known: k=5:12% k=6:36% k=7:53%
+	{40, 51, 7, 0},		// 331 known: k=6:12% k=7:84% k=8:3%
+	{52, 62, 7, 8},		// 194 known: k=7:46% k=8:53%
+	{63, 104, 8, 0},	// 1004 known: k=7:4% k=8:94%
+	{105, 115, 8, 9},	// 158 known: k=8:39% k=9:61%
+	{116, 184, 9, 0},	// 2038 known: k=9:98%
+	{185, 198, 9, 10},	// 89 known: k=9:43% k=10:57%
+	{199, 333, 10, 0},	// 1652 known: k=10:99%
+	{334, 1 << 30, 10, 11}};	// 3 known: k=10, k=11
+static void build_multiplier_tables ();
+// Point the scoring at the multipliers for this effective power of 2 (called when a search or refind starts a 2^k, before
+// any worker thread runs)
+static void select_auto_multipliers (int effective_pow2)
+{
+	static int cur_m1 = -1, cur_m2 = -1;
+	if (!SCORE_AUTO) return;
+	const auto_multiplier_range *r = AUTO_MULTIPLIERS;
+	while (effective_pow2 > r->hi) r++;
+	if (r->m1 == cur_m1 && r->m2 == cur_m2) return;
+	cur_m1 = r->m1, cur_m2 = r->m2;
+	NUM_SCORE_MULTIPLIERS = 1;
+	SCORE_MULTIPLIERS[0] = r->m1;
+	SCORE_MULTIPLIERS2[0] = r->m2;
+	build_multiplier_tables ();
+}
+
 static inline int multiplier_score (int mi, int p, int net)
 {
 	unsigned int i = (unsigned int) (net + SCORE_TABLE_HALF);
@@ -2555,6 +2592,7 @@ void search_state::add2 (sigma_chain *sc)
 	net_powers[0] = *sc->get_small_powers ();
 	search_powers[0] = sc->get_power ();
 	search_depth = 0;
+	select_auto_multipliers (-net_powers[0].get2 ());
 }
 
 // Add next search power sigma chain to the search state.  Used in refinding and charting -- not for a normal search
@@ -3619,7 +3657,9 @@ int __cdecl main (int argc, char *argv[])
 	SCORE_QUAD = IniGetInt (INI_FILE, "ScoreQuad", 0);
 	build_score_table ();
 	{	char	mults[100];
-		IniGetString (INI_FILE, "ScoreMultipliers", mults, sizeof (mults), "");
+		IniGetString (INI_FILE, "ScoreMultipliers", mults, sizeof (mults), "auto");
+		SCORE_AUTO = (strcmp (mults, "auto") == 0);	// "0" or "none" restores the original scoring
+		if (SCORE_AUTO) mults[0] = 0;
 		for (char *q = mults; *q && NUM_SCORE_MULTIPLIERS < MAX_SCORE_MULTIPLIERS; ) {
 			int m = atoi (q), m2 = 0;
 			while (*q && *q != ',' && *q != '|') q++;

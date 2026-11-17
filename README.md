@@ -94,9 +94,14 @@ no better and about 20% slower at small 2^k (2^160..2^165); see docs/PLAN.md.
 recall at depths 5, 6 and 8; `Weight2=0` is the original scoring (docs/PLAN.md).
 `ScoreMultipliers=m1,m2,...` scores 2 and the search primes by their distance
 from the net powers each listed multiplier leaves (10: one 2 and one 5, others
-0; 9: two 3s), using the closest; the known MPFNs' multiplier is nearly fixed by
-2^k (9 below about 2^250, 10 above). `ScoreBand=1` and `ScoreQuad=q` are
-experimental shapes (docs/PLAN.md); neither helped.
+0; 9: two 3s), using the closest; `m1|m2` is one target allowing either
+multiplier's power for each prime. The default, `ScoreMultipliers=auto`, picks
+by the effective power of 2 (the power of 2 still to generate after 2's sigma
+chain), from `tools/multiplier_map.py`: the known MPFNs' multiplier when one has
+more than 75% of them nearby (9 for effective 2^116..184, 10 for 199..333), else
+the top two combined (`9|10` for 185..198, `10|11` above 333).
+`ScoreMultipliers=0` restores the original scoring. `ScoreBand=1` and
+`ScoreQuad=q` are experimental shapes (docs/PLAN.md); neither helped.
 
 `ZPrune1=c1` … `ZPruneN=cN` (percent) switch pruning from the per-prime box
 (`PruneN`: every search prime within PruneN standard deviations) to a sum-of-z²

@@ -355,6 +355,12 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     exponents for 9,10) but are within Poisson noise. Moving 5's target from 0 to 1 is small next to its spread at
     balanced states (sd ~4), so the targets are not what limits the search primes; how tightly wac-a-mole steers them
     is. A decision needs a longer paired run (e.g. 2^300..2^309, base vs 9,10).
+  * ✅ **`ScoreMultipliers=auto` is the default** (George's call: targeting 10 still finds 9s — at 2^200, where 9 is
+    ~75%, ScoreMultipliers=10 found as many as the base). tools/multiplier_map.py maps the effective power of 2 to the
+    known multipliers (window ±8): one multiplier where it has > 75%, else the top two as `m1|m2`. Bands: 6 (23-26),
+    6|7, 7 (40-51), 7|8, 8 (63-104), 8|9, 9 (116-184, 98%), 9|10 (185-198), 10 (199-333, 99%), 10|11 above. Refind
+    recall vs ScoreMultipliers=0: depth 6 73.67 → 74.02%, depth 8 83.41 → 83.55% (within noise). refind_builtin pins
+    ScoreMultipliers=0; the strategy 2/4 goldens were regenerated.
   * `ContinueAfterBalance` (kick 1+ random moles by ±1, rebalance within the leaf's remaining SettleCount): at
     2^255..2^256, 36k extra balanced states but 949k returns to states already seen, 0 MPFNs, +6% time. Across 2^200
     and 2^250 its extra states were worth 7.6 MPFNs by the proxy and gave 0: they stay near the leaf's first state
