@@ -143,7 +143,7 @@ than one thread. `Threads` affects searches only, not `-v` or `-r`.
 | `data/chains` | Raw sigma chain factorizations (much of it from Ron Sorli). |
 | `data/chains168.db` | Processed sigma chains for 168 small primes, read by `mpfn`. Exactly the output of `massage` + `massage1` on `data/chains` (checked by the tests). |
 | `data/subst.db` | Substitutions that convert near-misses into MPFNs. |
-| `data/mpfn.db` | Known MPFNs (2022, 5880 entries), the master list; add new MPFNs here. |
+| `data/mpfn.db` | Known MPFNs (5986 entries: 5880 from 2022, 106 found Nov 2026), the master list; add new MPFNs here. |
 | `data/mpfn.srt` | `mpfn.db` sorted by `tools/sort_mpfn.py` (by power of 2, then 3, …), read by `mpfn`. |
 | `data/heuristics.txt` | Pruning statistics fitted from `mpfn.db` by `tools/heuristic_stats.py --fit` (optional, `HeuristicsFile=`). |
 
