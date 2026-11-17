@@ -112,7 +112,8 @@ instead below effective power of 2 `PerturbateLowLimit` (default 213, which is 2
 left to generate after 2's sigma chain). Frequent kicks free MPFNs that wac-a-mole otherwise almost never reaches at
 small 2^k: whole-database refind recall rises 3-5 points at depths 5-8 (at depth 8, MPFNs never re-found in 24
 passes fall from 299 to 61) at no extra CPU. Above that they do not help, even late in a run (`PerturbateAfter=S`
-holds kicks off for a run's first S steps), so they are off there.
+holds kicks off for a run's first S steps), so they are off there. `PerturbateAmount=a` (default 3; negative means a
+random 1..|a|) sets the size of a kick; no other size did better.
 
 `ZPrune1=c1` … `ZPruneN=cN` (percent) switch pruning from the per-prime box
 (`PruneN`: every search prime within PruneN standard deviations) to a sum-of-z²

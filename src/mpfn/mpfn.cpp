@@ -267,6 +267,7 @@ int	PERTURBATE = 0x3FFF;
 int	PERTURBATE_LOW = 10;
 int	PERTURBATE_LOW_LIMIT = 213;
 int	PERTURBATE_AFTER = 0;
+int	PERTURBATE_AMOUNT = 3;			// PerturbateAmount=a: a kick adds a powers (negative: a random 1..-a)
 int	FIRST_BEST_TRIALS = 3;
 int	SEARCH_LOOPS = 1;
 int	MUST_FIX_SELF = 1;
@@ -1507,6 +1508,7 @@ public:
 	uint64_t balanced_state_hash ();
 	void fix_locked_primes (unsigned char *locked_list);
 	int self_feed_power (ID p, int old_power, int new_power);
+	int kick_amount () { return (PERTURBATE_AMOUNT > 0 ? PERTURBATE_AMOUNT : 1 + (int) ctx->rs.next255 () % -PERTURBATE_AMOUNT); }
 
 #if NUM_SEMI_SMALL_PRIMES > 0
 	int work_on_semis (unsigned char *trial_small_powers, small_prime_powers *trial_net_powers, unsigned char *locked_list = NULL); // Work on the semi-small primes
@@ -3420,7 +3422,7 @@ int search_state::wac_a_mole (
 
 			// Introduce a random perturbation.  This might knock us out of a loop and perhaps set us on course to find a real solution.
 			if (--perturbate_count == 0) {
-				if (prime_database.carefully_get_sigma_chain (p, old_power + 3) != NULL) more_power = 3;	// A kick past the chain database would end the run
+				{ int a = kick_amount (); if (prime_database.carefully_get_sigma_chain (p, old_power + a) != NULL) more_power = a; }	// A kick past the chain database would end the run
 				perturbed = true;
 				perturbate_count = perturbate;
 			}
@@ -3475,7 +3477,7 @@ int search_state::wac_a_mole (
 
 			bool	perturbed = false;
 			if (--perturbate_count == 0) {
-				if (prime_database.carefully_get_sigma_chain (p, old_power + 3) != NULL) more_power = 3;	// A kick past the chain database would end the run
+				{ int a = kick_amount (); if (prime_database.carefully_get_sigma_chain (p, old_power + a) != NULL) more_power = a; }	// A kick past the chain database would end the run
 				perturbed = true;
 				perturbate_count = perturbate;
 			}
@@ -3697,6 +3699,7 @@ int __cdecl main (int argc, char *argv[])
 	PERTURBATE_LOW = IniGetInt (INI_FILE, "PerturbateLow", 10);
 	PERTURBATE_LOW_LIMIT = IniGetInt (INI_FILE, "PerturbateLowLimit", 213);
 	PERTURBATE_AFTER = IniGetInt (INI_FILE, "PerturbateAfter", 0);
+	PERTURBATE_AMOUNT = IniGetInt (INI_FILE, "PerturbateAmount", 3);
 	FIRST_BEST_TRIALS = IniGetInt (INI_FILE, "FirstBestTrials", 3);
 	MAX_WORSE_SCORE = IniGetInt (INI_FILE, "MaxWorseScore", 10);
 	MUST_FIX_SELF = IniGetInt (INI_FILE, "MustFixSelf", 0);

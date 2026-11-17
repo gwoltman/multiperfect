@@ -522,6 +522,10 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     all within +-0.6 points of no kicks (0.041, s.e. 0.3-0.5). SettleCount 10000 0.126, with kicks every 10/25/100
     after step 3000 0.119/0.125/0.130: the same as 3.3 passes of 3000 (0.13). These MPFNs are not stuck; they only
     need more tries, and kicks neither help nor (now) hurt them.
+  * Kick size (PerturbateAmount, default 3; negative = random 1..|a|), depth 6, kicks every 10, effective < 213.
+    Hard set (479, 40 seeds; no kicks 0.009): a = 1/2/3/4/5/6/8 = 0.108/0.185/0.208/0.215/0.198/0.195/0.197,
+    random 1..3 0.187, 1..6 0.216. All 2587 MPFNs at effective 100..212 (24 seeds; no kicks 0.797): 0.849/0.861/
+    0.860/0.854/0.847/0.849/0.803, random 0.862/0.859. +3, the original amount, is as good as any; kept.
   * Left: the ~18 MPFNs above 2^250 not found in 40 x 30000 steps, and the ~100 below 2^100 still never found at
     N=5 (many share their leaf with another MPFN that wins).
 
