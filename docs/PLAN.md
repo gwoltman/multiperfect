@@ -447,6 +447,21 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
 * Local search upgrades still open: a move rule that lowers the equilibrium number of moles (e.g. prefer fixes
   whose chains disturb fewer balanced primes or create fewer medium collisions); keep walking after a balanced
   non-MPFN state instead of returning (balanced states arrive at a steady rate, and they rarely are MPFNs).
+* **Findability study (Nov 17, 2026).** 500 depth-5 refind passes with different RandomSeeds (no pruning, production
+  scoring, SettleCount 3000), one outcome per known MPFN per pass (runs/findability). The chance of re-finding an MPFN
+  from its own leaf is bimodal: 1611 of 5986 are found in 99%+ of passes, about 550 in none. Mean 0.71 below 2^100,
+  0.17 at 2^250..299, 0.11 above 2^300. Within each 2^k band, MPFNs using self-feeding chains (sigma(p^e) contains
+  p: 31^8, 17^12, 67^6, 37^10, ...; all wac-a-mole primes), mutual pairs (p^a's chain has q, q^b's has p), higher
+  wac-a-mole powers and more medium primes are found less often.
+  * SelfFeed=1 (choose any power that balances a self-feeding prime, not only old + net) changed nothing: 0.157 vs
+    0.152 for the self-feeding MPFNs over 300 seeds. The obvious move is not what is missing.
+  * RefindTrace=1 shows two failure regimes. Below 2^150 the never-found runs balance early at another state: in
+    one pass 192 of 427 found a different MPFN, 158 balanced at a non-MPFN about 11 powers from the target. Above
+    2^250, 56 of 60 never balance at all (closest approach a median 32 from the target): convergence, not hiding.
+  * SettleCount 10000 vs 3000 (60 seeds, 2.5x the CPU): P(find) 0.173 -> 0.334 at 2^250..299, 0.114 -> 0.248 above
+    2^300, and MPFNs never found in 60 passes 180 -> 71 and 151 -> 62. Little change below 2^200. Fewer finds per
+    CPU-hour, but many "unfindable" high MPFNs only need more steps: an adaptive budget (extend leaves that are
+    close to balancing) is the next experiment.
 
 **Phase 4 — GPU** (experimental)
 * Only after phase 2's dense, map-free state: one warp per walker, chain DB in L2/shared. Search tree branchiness makes this a research item, not a sure win.

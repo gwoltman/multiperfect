@@ -263,6 +263,13 @@ int	PERTURBATE = 0x3FFF;
 int	FIRST_BEST_TRIALS = 3;
 int	SEARCH_LOOPS = 1;
 int	MUST_FIX_SELF = 1;
+// SelfFeed=1: when wac-a-mole balances a prime p whose sigma chains feed back into p (sigma(127^6) contains 127), choose at
+// random among all exponents e that balance it (e - own(e) is the same), not only old power + net power.  Without this,
+// 127^6 is never chosen when 127^5 also balances, and MPFNs that need it are found only by chance.
+int	SELF_FEED = 0;
+const int SELF_FEED_MAX_POWER = 64;
+int8_t	self_feed_own[NUM_SMALL_PRIMES][SELF_FEED_MAX_POWER];	// Power of p in sigma(p^e)'s chain; -1 when there is no chain
+bool	self_feeding_prime[NUM_SMALL_PRIMES];			// Some chain of p contains p
 int	SUBST_MIN = 6;
 int	SUBST_MAX = 11;
 int	PRINT3 = 1;
@@ -862,6 +869,8 @@ struct search_context {
 	int	start_pow3 = 0;			// Power of 3 to resume an interrupted search at (used once, then cleared)
 	char	refind_mpfn[8192] = {0};	// The known MPFN being refound (refind mode)
 	int	refind_multiplier = 0;		// Its multiplier, or 0 when not refinding
+	unsigned char refind_target[NUM_SMALL_PRIMES] = {0};	// Its powers of the small primes (by ID)
+	bool	refind_trace = false;		// RefindTrace=1: report how close wac-a-mole came to the target
 	std::ostream *out = &std::cout;		// Where this search's output goes
 	std::ostream *leaf_log = NULL;		// Where LeafLog lines go (NULL = not logging)
 	std::ostream *near_miss = NULL;		// Where NearMissLog lines go (NULL = not logging)
@@ -1476,9 +1485,12 @@ public:
 	int	data_step_base = 0;			// ... steps used before the current wac_a_mole call
 	void data_nets (std::ostream &os);
 	int	wam_count = 0;				// wac_a_mole's steps left when it returned
+	int	trace_min = 1 << 30, trace_min_step = 0;	// RefindTrace: closest distance to the target's small powers, and when
+	int	trace_distance ();
 	bool	kick_balanced_state (int k);
 	uint64_t balanced_state_hash ();
 	void fix_locked_primes (unsigned char *locked_list);
+	int self_feed_power (ID p, int old_power, int new_power);
 
 #if NUM_SEMI_SMALL_PRIMES > 0
 	int work_on_semis (unsigned char *trial_small_powers, small_prime_powers *trial_net_powers, unsigned char *locked_list = NULL); // Work on the semi-small primes
@@ -3190,6 +3202,18 @@ void search_state::finish_search_untimed ()
 		line3.getline (buf, sizeof (buf)); *ctx->out << "diff: " << buf << '\n';
 	}
 exit:
+	if (ran_wac_a_mole && ctx->refind_trace) {
+		score_and_select end;
+		end.score_it (&net_powers[SEARCH_DEPTH]);
+		*ctx->out << "TRACE: found=" << (st.winners != old_winners_value) << " balanced=" << (result ? 1 : 0)
+			  << " min=" << trace_min << " at=" << trace_min_step << " end=" << trace_distance ()
+			  << " needwork=" << end.get_num_needing_work () << " conflicted=" << (conflicted ? 1 : 0) << " diff:";
+		for (ID p = SEARCH_DEPTH+1; p < NUM_SMALL_PRIMES; p++)
+			if (small_powers[p] != ctx->refind_target[p])
+				*ctx->out << ' ' << prime_database.get_prime_string (p) << '.' << (int) small_powers[p] << '/' << (int) ctx->refind_target[p]
+					  << (net_powers[SEARCH_DEPTH].get (p) ? "*" : "");
+		*ctx->out << '\n';
+	}
 	if (ran_wac_a_mole && (ctx->leaf_log || ctx->near_miss)) {
 		score_and_select end;
 		int	semis_out = 0, def = deficit ();
@@ -3296,6 +3320,10 @@ int search_state::wac_a_mole (
 	conflict_count = locked ? 1 : CONFLICT_CHECK_COUNT;
 	for (count = settle; ; count--) {
 		if (ctx->leaf_log) note_progress (settle - count, score1), note_state ();
+		if (ctx->refind_trace) {
+			int	d = trace_distance ();
+			if (d < trace_min) trace_min = d, trace_min_step = data_step_base + settle - count;
+		}
 		if (data_traj && (settle - count) % DATA_TRAJ_EVERY == 0) {
 			int	semis_out = 0;
 			for (ID q = WAC_A_MOLE_LIMIT; q < NUM_SMALL_PRIMES; q++) if (net_powers[SEARCH_DEPTH].get (q)) semis_out++;
@@ -3358,6 +3386,7 @@ int search_state::wac_a_mole (
 		if (!first_better) {
 			ID	p;
 			int	old_power, more_power, new_power;
+			bool	perturbed = false;
 
 			if (locked) {
 				score1.mask_out_locked_primes (locked_list);
@@ -3374,6 +3403,7 @@ int search_state::wac_a_mole (
 			// Introduce a random perturbation.  This might knock us out of a loop and perhaps set us on course to find a real solution.
 			if (--perturbate_count == 0) {
 				more_power = 3;
+				perturbed = true;
 				perturbate_count = PERTURBATE;
 			}
 
@@ -3385,6 +3415,7 @@ int search_state::wac_a_mole (
 				conflict_count = 1;
 				continue;
 			}
+			if (!perturbed && new_power > 0) new_power = self_feed_power (p, old_power, new_power);
 
 			if (old_power) {
 				sc = sigma_chain_database.get_sigma_chain (p, old_power);
@@ -3424,8 +3455,10 @@ int search_state::wac_a_mole (
 
 // Introduce a random perturbation.  This might knock us out of a loop and perhaps set us on course to find a real solution.
 
+			bool	perturbed = false;
 			if (--perturbate_count == 0) {
 				more_power = 3;
+				perturbed = true;
 				perturbate_count = PERTURBATE;
 			}
 
@@ -3438,6 +3471,7 @@ int search_state::wac_a_mole (
 				if (score1.get_num_needing_work () == 0) break;
 				else continue;
 			}
+			if (!perturbed && new_power > 0) new_power = self_feed_power (p, old_power, new_power);
 
 // Create a trial small_powers and net_powers for us to evaluate
 
@@ -3493,6 +3527,31 @@ int search_state::wac_a_mole (
 	}
 }
 
+// SelfFeed: new_power balances p unless p's own chains feed p.  The other chains generate G = new_power - own(old_power)
+// p's, and any e with e - own(e) == G balances p too (127^5 and 127^6 when G is 5).  Pick one of them at random.
+int search_state::self_feed_power (
+	ID	p,
+	int	old_power,
+	int	new_power)
+{
+	if (!SELF_FEED || !self_feeding_prime[p] || old_power >= SELF_FEED_MAX_POWER) return (new_power);
+	int	G = new_power - self_feed_own[p][old_power];
+	int	cands[8], n = 0;
+	for (int e = (G > 1 ? G : 1); e <= G + 4 && e < SELF_FEED_MAX_POWER && n < 8; e++)
+		if (self_feed_own[p][e] >= 0 && e - self_feed_own[p][e] == G) cands[n++] = e;
+	if (n == 0) return (new_power);
+	if (n == 1) return (cands[0]);
+	return (cands[ctx->rs.next255 () % n]);
+}
+
+// RefindTrace: how far the small primes' powers are from the MPFN being refound (sum of |difference|)
+int search_state::trace_distance ()
+{
+	int	d = 0;
+	for (ID p = SEARCH_DEPTH+1; p < NUM_SMALL_PRIMES; p++) d += abs ((int) small_powers[p] - (int) ctx->refind_target[p]);
+	return (d);
+}
+
 // With locking, fix every locked wac-a-mole prime that is out of balance.
 void search_state::fix_locked_primes (
 	unsigned char *locked_list)
@@ -3516,6 +3575,7 @@ void search_state::fix_locked_primes (
 		if (new_power <= 0)
 			new_power = 0;
 		else {
+			new_power = self_feed_power (p, old_power, new_power);
 			sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, new_power);
 			if (sc == NULL) new_power = 0;
 			else net_powers[SEARCH_DEPTH].add (sc->get_small_powers ());
@@ -3619,6 +3679,8 @@ int __cdecl main (int argc, char *argv[])
 	FIRST_BEST_TRIALS = IniGetInt (INI_FILE, "FirstBestTrials", 3);
 	MAX_WORSE_SCORE = IniGetInt (INI_FILE, "MaxWorseScore", 10);
 	MUST_FIX_SELF = IniGetInt (INI_FILE, "MustFixSelf", 0);
+	SELF_FEED = IniGetInt (INI_FILE, "SelfFeed", 0);
+	main_context.refind_trace = IniGetInt (INI_FILE, "RefindTrace", 0) != 0;
 	SEARCH_LOOPS = IniGetInt (INI_FILE, "SearchLoops", 1);
 	LINEAR_PASSES = IniGetInt (INI_FILE, "LinearPasses", 2);
 	LINEAR_HYPERPOWER = IniGetInt (INI_FILE, "LinearHyperpower", 0);
@@ -4051,6 +4113,17 @@ void readSigmaChainsDatabase ()
 	}
 	sigma_chain_database.adding_complete ();
 
+// SelfFeed: how many p's each small prime's chains feed back into p
+	for (id = 1; id < NUM_SMALL_PRIMES; id++) {
+		self_feeding_prime[id] = false;
+		self_feed_own[id][0] = 0;
+		for (int e = 1; e < SELF_FEED_MAX_POWER; e++) {
+			sigma_chain *sc = prime_database.carefully_get_sigma_chain (id, e);
+			self_feed_own[id][e] = sc ? (int8_t) sc->get_small_powers ()->get (id) : -1;
+			if (self_feed_own[id][e] > 0) self_feeding_prime[id] = true;
+		}
+	}
+
 // For all medium primes we actually keep track of the differences in sigma chains.
 // That is, sigma(501,3) contains the sigma chain for 501^3 minus three times sigma chain for 501^1
 // Construct the differences now.
@@ -4382,6 +4455,21 @@ void refindMpfnDatabase ()
 				continue;
 			}
 			main_context.refind_multiplier = ss.multiplier ();
+			memset (main_context.refind_target, 0, sizeof (main_context.refind_target));
+			if (main_context.refind_trace) {	// The whole line (the search below stops reading at the first non-search prime)
+				text_reader t (main_context.refind_mpfn);
+				for ( ; ; ) {
+					char	pbuf[1000], *bp = pbuf;
+					int	pw = 1;
+					eatwhite (t);
+					while (isdigit (t.peek ())) *bp++ = t.get ();
+					*bp = 0;
+					if (pbuf[0] == 0) break;
+					if (t.peek () == '.') { t.ignore (); t >> pw; }
+					ID	q = prime_database.lookup (pbuf);
+					if (q > 0 && q < NUM_SMALL_PRIMES) main_context.refind_target[q] = (unsigned char) pw;
+				}
+			}
 		}
 		count++;
 

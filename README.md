@@ -127,6 +127,11 @@ powers of 2 and the search primes) and, for 1 leaf in `DataTrajSample` (default
 64), its wac-a-mole trajectory every `DataTrajEvery` (10) steps (T lines) and
 outcome (E lines), for fitting the scoring function.
 
+`RefindTrace=1` (with `-r`) adds a line per known MPFN after wac-a-mole: whether it found it, whether it balanced,
+the closest it came to the MPFN's small-prime powers (sum of |difference|) and when, and the primes still different at
+the end. `SelfFeed=1` lets a wac-a-mole move choose any power that balances a prime whose sigma chains feed back into
+it (127^5 or 127^6, since sigma(127^6) contains 127); it made no difference to refind recall (docs/PLAN.md).
+
 `Threads=N` in `mpfn.ini` runs the search on N worker threads (default 1, the
 original sequential search). Each node of the search tree at depth `SplitDepth`
 (default 5, capped below `SearchDepth`) is a separate unit of work with its own
