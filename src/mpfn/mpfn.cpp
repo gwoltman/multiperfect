@@ -138,6 +138,7 @@
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <iomanip>
@@ -267,6 +268,7 @@ int	PERTURBATE = 0x3FFF;
 int	PERTURBATE_LOW = 10;
 int	PERTURBATE_LOW_LIMIT = 213;
 int	PERTURBATE_AFTER = 0;
+int	UNIT_WINDOW = 256;			// UnitWindow=n: Threads lists at most n * Threads subtrees ahead of the output
 int	PERTURBATE_AMOUNT = 3;			// PerturbateAmount=a: a kick adds a powers (negative: a random 1..-a)
 int	FIRST_BEST_TRIALS = 3;
 int	SEARCH_LOOPS = 1;
@@ -3699,6 +3701,8 @@ int __cdecl main (int argc, char *argv[])
 	PERTURBATE_LOW = IniGetInt (INI_FILE, "PerturbateLow", 10);
 	PERTURBATE_LOW_LIMIT = IniGetInt (INI_FILE, "PerturbateLowLimit", 213);
 	PERTURBATE_AFTER = IniGetInt (INI_FILE, "PerturbateAfter", 0);
+	UNIT_WINDOW = IniGetInt (INI_FILE, "UnitWindow", 256);
+	if (UNIT_WINDOW < 1) UNIT_WINDOW = 1;
 	PERTURBATE_AMOUNT = IniGetInt (INI_FILE, "PerturbateAmount", 3);
 	FIRST_BEST_TRIALS = IniGetInt (INI_FILE, "FirstBestTrials", 3);
 	MAX_WORSE_SCORE = IniGetInt (INI_FILE, "MaxWorseScore", 10);
@@ -4824,56 +4828,77 @@ void search_state::run_subtree (
 
 // Search the tree below ss (positioned at a power of two) using THREADS worker threads.  The main thread lists the
 // subtrees at depth SPLIT_DEPTH, the workers search them, and the main thread prints each subtree's output in tree
-// order as soon as it and all earlier subtrees are done.
+// order as soon as it and all earlier subtrees are done.  Subtrees are listed lazily, at most UnitWindow (default 256) *
+// THREADS ahead of the oldest one not yet printed: each holds a copy of the search state, and listing all of a 2^k's
+// subtrees first took 15-18 GB at depth 7 with ZPrune.  Each subtree's random stream depends only on its place in the
+// tree, so the output is the same.
 void parallelSearch (
 	search_state &ss,
 	int	two_power)
 {
-	std::vector<std::unique_ptr<search_unit>> units;
+	std::deque<std::unique_ptr<search_unit>> units;	// Listed and not yet printed; units[0] is subtree number printed
+	size_t	printed = 0, created = 0, next = 0;		// Subtrees printed, listed, and handed to a worker
+	bool	listed_all = false;
 	std::ostringstream enum_out;
 	std::ostream *saved_out = ss.ctx->out;
-
-	// List the subtrees, collecting the progress lines printed on the way to each one
-	ss.ctx->out = &enum_out;
-	while (ss.traverse (0, SPLIT_DEPTH)) {
-		units.push_back (std::unique_ptr<search_unit> (new search_unit (ss)));
-		units.back()->preamble = enum_out.str ();
-		enum_out.str ("");
-	}
-	ss.ctx->out = saved_out;
+	const size_t window = (size_t) UNIT_WINDOW * (size_t) THREADS;
+	std::mutex lock;
+	std::condition_variable work_ready, finished;
 
 	// Start the workers
-	std::mutex lock;
-	std::condition_variable finished;
-	std::atomic<size_t> next (0);
 	std::vector<std::thread> workers;
 	for (int t = 0; t < THREADS; t++) {
 		workers.emplace_back ([&] {
 			for ( ; ; ) {
-				size_t i = next++;
-				if (i >= units.size ()) break;
-				units[i]->state.run_subtree (units[i].get (), two_power);
+				search_unit *u;
+				{
+					std::unique_lock<std::mutex> guard (lock);
+					work_ready.wait (guard, [&] { return next < created || listed_all; });
+					if (next >= created) break;
+					u = units[next++ - printed].get ();
+				}
+				u->state.run_subtree (u, two_power);
 				std::lock_guard<std::mutex> guard (lock);
-				units[i]->done = true;
+				u->done = true;
 				finished.notify_all ();
 			}
 		});
 	}
 
-	// Print results in order, combining the statistics into the usual stats line every STATS calls of finish_search
+	// List subtrees (collecting the progress lines printed on the way to each one) while the window has room, and print
+	// results in order, combining the statistics into the usual stats line every STATS calls of finish_search
 	search_stats &st = main_context.stats;
-	for (size_t i = 0; i < units.size (); i++) {
+	for ( ; ; ) {
+		while (!listed_all && created - printed < window) {
+			ss.ctx->out = &enum_out;
+			bool more = ss.traverse (0, SPLIT_DEPTH);
+			ss.ctx->out = saved_out;
+			std::unique_ptr<search_unit> u;
+			if (more) {
+				u.reset (new search_unit (ss));
+				u->preamble = enum_out.str ();
+				enum_out.str ("");
+			}
+			std::lock_guard<std::mutex> guard (lock);
+			if (more) units.push_back (std::move (u)), created++;
+			else listed_all = true;
+			work_ready.notify_all ();
+		}
+		if (printed == created) break;		// Only once everything is listed (the window is never empty otherwise)
+		search_unit *u;
 		{
 			std::unique_lock<std::mutex> guard (lock);
-			finished.wait (guard, [&] { return units[i]->done; });
+			finished.wait (guard, [&] { return units.front ()->done; });
+			u = units.front ().get ();
 		}
-		search_unit *u = units[i].get ();
 		*saved_out << u->preamble << u->output << std::flush;
 		if (main_context.leaf_log) *main_context.leaf_log << u->leaf_log;
 		if (main_context.near_miss) *main_context.near_miss << u->near_miss;
 		if (main_context.data_log) *main_context.data_log << u->data_log;
 		commit_stats (st, u->stats, *saved_out);
-		units[i].reset ();
+		std::lock_guard<std::mutex> guard (lock);
+		units.pop_front ();
+		printed++;
 	}
 	*saved_out << enum_out.str () << std::flush;
 	for (auto &w : workers) w.join ();

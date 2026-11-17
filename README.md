@@ -153,7 +153,9 @@ random stream, and output is printed in tree order. With a fixed `RandomSeed`
 the output depends on `SplitDepth` but not on the number of threads; it differs
 from the sequential search, whose random stream runs through the whole tree.
 On a 16-core/32-thread Ryzen 9 9955HX, `Threads=32` searches about 19× faster
-than one thread. `Threads` affects searches only, not `-v` or `-r`.
+than one thread. `Threads` affects searches only, not `-v` or `-r`. The subtrees are listed as the search goes, at
+most `UnitWindow` (default 256) per thread ahead of the output, because each holds a copy of the search state:
+listing all of a 2^k's subtrees up front, as earlier builds did, took 15-18 GB at depth 7 with ZPrune.
 
 ## Data
 

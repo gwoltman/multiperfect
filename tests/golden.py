@@ -97,6 +97,12 @@ CASES = {
                                  data=MPFN_DATA, golden="search_par.txt.gz")] for t in (2, 7)},
     **{f"search_high_par_t{t}": [dict(prog="mpfn", args=["373", "373"], ini=HIGH_INI + f"Threads={t}\n",
                                       data=MPFN_DATA, golden="search_high_par.txt.gz")] for t in (3, 16)},
+    # The same with the subtrees listed one per thread ahead of the output (UnitWindow=1, default 256)
+    "search_par_w1": [dict(prog="mpfn", args=["66", "67"],
+                           ini=with_settings(PRODUCTION_INI, Stats=500, Threads=7, UnitWindow=1),
+                           data=MPFN_DATA, golden="search_par.txt.gz")],
+    "search_high_par_w1": [dict(prog="mpfn", args=["373", "373"], ini=HIGH_INI + "Threads=7\nUnitWindow=1\n",
+                                data=MPFN_DATA, golden="search_high_par.txt.gz")],
     # Best-first: the best half of each 2^k's leaves in rank order; must not depend on the thread count either.
     **{f"search_bf_t{t}": [dict(prog="mpfn", args=["66", "67"],
                                 ini=with_settings(PRODUCTION_INI, Stats=500, Threads=t, BestFirst=1,
