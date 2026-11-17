@@ -49,7 +49,7 @@ PRODUCTION_INI = (ROOT / "configs" / "mpfn.ini").read_text() + SEED
 BUILTIN_INI = ("LastName=Woltman\nStrategy=4\nSearchDepth=8\nPrune1=4.4\nPrune2=3.8\nPrune3=3.7\nPrune4=3.6\n"
                "Prune5=1.6\nPrune6=1.2\nPrune7=1.1\nPrune8=1.0\nPrune9=1.0\nDefaultPrune=1.0\nSettleCount=3000\n"
                "ConflictCheckCount=20\nPrint5=0\nPrint7=0\nMinSubst=6\nMaxSubst=11\nOverpower=0\nLinearPasses=0\n"
-               "SearchWeights=0,0,2,4,4,8,8,0\nWeight2=0\nScoreMultipliers=0\n" + SEED)   # and the original scoring
+               "SearchWeights=0,0,2,4,4,8,8,0\nWeight2=0\nScoreMultipliers=0\nMoleWeight=1\n" + SEED)   # and the original scoring
 def wide_ini(strategy):
     return (f"LastName=Woltman\nStrategy={strategy}\nDefaultPrune=6.0\n"
             "SettleCount=3000\nConflictCheckCount=20\n" + SEED)

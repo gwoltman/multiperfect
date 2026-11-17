@@ -266,6 +266,12 @@ int	MUST_FIX_SELF = 1;
 // SelfFeed=1: when wac-a-mole balances a prime p whose sigma chains feed back into p (sigma(127^6) contains 127), choose at
 // random among all exponents e that balance it (e - own(e) is the same), not only old power + net power.  Without this,
 // 127^6 is never chosen when 127^5 also balances, and MPFNs that need it are found only by chance.
+// MoleWeight=m and SearchScale=s (percent): wac-a-mole's score is m * (wac-a-mole primes out of balance) +
+// s/100 * (the search-prime penalty: SearchWeights / Weight2 / ScoreMultipliers).  Defaults: m = 2 at SearchDepth <= 7, else
+// 1 (the original scoring), and s = 100.  m = 2 re-finds 8-17% more known MPFNs at 2^250..2^300 at depths 5-6, 1.5% more at
+// depth 7, but 1.5% fewer at depth 8 (docs/PLAN.md).
+int	MOLE_WEIGHT = 1;
+int	SEARCH_SCALE = 100;
 int	SELF_FEED = 0;
 const int SELF_FEED_MAX_POWER = 64;
 int8_t	self_feed_own[NUM_SMALL_PRIMES][SELF_FEED_MAX_POWER];	// Power of p in sigma(p^e)'s chain; -1 when there is no chain
@@ -1176,7 +1182,8 @@ public:
 		num_needing_work = (int) _mm_popcnt_u64 (tmp);
 
 		// Set the score
-		score = num_needing_work;
+		score = num_needing_work * MOLE_WEIGHT;
+		int	search_part = 0;
 
 		// Adjust the score for search powers that are out of whack for generating an MPFN.
 		// Reward search primes close to balance (weights from SearchWeights or default_search_weights)
@@ -1189,11 +1196,12 @@ public:
 				for (int p = 0; p <= SEARCH_DEPTH; p++) t += multiplier_score (mi, p, nets[p]);
 				if (t < best) best = t;
 			}
-			score += best;
+			search_part = best;
 		} else {
-			for (int p = 1; p <= SEARCH_DEPTH; p++) score += search_score (p, s->get (p));
-			if (WEIGHT2) score += search_score (0, s->get2 ());
+			for (int p = 1; p <= SEARCH_DEPTH; p++) search_part += search_score (p, s->get (p));
+			if (WEIGHT2) search_part += search_score (0, s->get2 ());
 		}
+		score += SEARCH_SCALE == 100 ? search_part : search_part * SEARCH_SCALE / 100;
 
 		// If we've jacked up the power of one exponent (HYPERPOWER), then give
 		// extra weight to how far out of balance this exponent is.  But once we
@@ -3680,6 +3688,8 @@ int __cdecl main (int argc, char *argv[])
 	MAX_WORSE_SCORE = IniGetInt (INI_FILE, "MaxWorseScore", 10);
 	MUST_FIX_SELF = IniGetInt (INI_FILE, "MustFixSelf", 0);
 	SELF_FEED = IniGetInt (INI_FILE, "SelfFeed", 0);
+	MOLE_WEIGHT = IniGetInt (INI_FILE, "MoleWeight", SEARCH_DEPTH <= 7 ? 2 : 1);
+	SEARCH_SCALE = IniGetInt (INI_FILE, "SearchScale", 100);
 	main_context.refind_trace = IniGetInt (INI_FILE, "RefindTrace", 0) != 0;
 	SEARCH_LOOPS = IniGetInt (INI_FILE, "SearchLoops", 1);
 	LINEAR_PASSES = IniGetInt (INI_FILE, "LinearPasses", 2);

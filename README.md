@@ -102,6 +102,10 @@ more than 75% of them nearby (9 for effective 2^116..184, 10 for 199..333), else
 the top two combined (`9|10` for 185..198, `10|11` above 333).
 `ScoreMultipliers=0` restores the original scoring. `ScoreBand=1` and
 `ScoreQuad=q` are experimental shapes (docs/PLAN.md); neither helped.
+The score adds `MoleWeight` times the number of wac-a-mole primes out of balance to `SearchScale`% (default 100) of
+the search-prime terms above. `MoleWeight` defaults to 2 at `SearchDepth` 7 or less, which re-finds 8-17% more known
+MPFNs at 2^250..2^300 at depths 5 and 6 and uses slightly less CPU, and to 1 (the original) at depth 8, where 2 is
+slightly worse.
 
 `ZPrune1=c1` … `ZPruneN=cN` (percent) switch pruning from the per-prime box
 (`PruneN`: every search prime within PruneN standard deviations) to a sum-of-z²

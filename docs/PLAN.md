@@ -489,6 +489,17 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     (3) work_on_semis returning all its passes' changes (the open item above): -0.4.
   * So success is entering the target's basin from a ~10-mole random walk. Ideas left: changes that lower the
     equilibrium mole count (moves chosen to disturb fewer balanced primes), or a different walk altogether.
+* **The two parts of the score (Nov 17, 2026).** score = MoleWeight x (wac-a-mole primes out of balance) +
+  SearchScale% x (search-prime penalty). In equilibrium the penalty is ~32 and the mole count ~10, for found and
+  failed runs alike. Depth-6 bench (2^250..2^300, 80 seeds): SearchScale 0/25/50/75/125/150/200/300 = -24.4/-10.9/
+  -5.1/-1.5/+0.4/-0.4/-2.3/-5.2 points, so the balance itself is about right. But MoleWeight 2 = +3.4 (0.426 ->
+  0.460) and 3 = +3.6, 4 = +2.2, with slightly less CPU; MoleWeight 2 with MaxWorseScore 20 (the same as
+  SearchScale 50 on a doubled scale) = -3.7, so the gain comes from the fixed-size terms of the move rule
+  (MaxWorseScore, the semis change count, the +177 undo penalty) now weighing less against a mole. MoleWeight 2
+  with MaxWorseScore 6/8/13/16 = +3.4/+3.6/+1.7/-0.5; with SearchScale 125/150 +3.3/+2.7; with FirstBestTrials 4
+  +2.7. Other benches (40 seeds, MoleWeight 2 / 3): depth 5 at 2^250..2^300 +2.8/+3.7 (0.171 base), depth 7 there
+  +1.1/+0.7 (0.710), depth 6 at 2^150..2^249 -0.1/-1.2 (0.803), depth 8 at 2^150..2^300 -1.2 (0.763). Default is
+  now MoleWeight 2 for SearchDepth <= 7 and 1 at depth 8; only the refind_d6 golden changed.
 
 **Phase 4 — GPU** (experimental)
 * Only after phase 2's dense, map-free state: one warp per walker, chain DB in L2/shared. Search tree branchiness makes this a research item, not a sure win.
