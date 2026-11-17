@@ -473,6 +473,22 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     so repeated searches are independent.
   * So the lever at high 2^k is the per-run success rate (0.17 at 2^250..299 even from the right leaf), i.e. a
     better move rule, not the budget or the randomness.
+* **Wac-a-mole move-rule study, depth 6, 2^250..2^300 (Nov 17, 2026).** Bench: refind the 1108 known MPFNs there,
+  80 paired seeds per setting (runs/wam6/sweep.py). Depth 6 re-finds 0.426 per pass (depth 5: 0.17), 2.4 CPU-s.
+  * Every existing knob is at or near its best: FirstBestTrials 1/2/5/8 = -7.9/-1.9/-0.8/-4.4 points,
+    MaxWorseScore 0/4/30/100 = -4.8/0/-13.1/-15.5, Perturbate 300/1000 0, ConflictCheckCount 5/10/60 =
+    +1.1/+0.7/-0.7 (5: 27% more CPU), SemiSettleCount 1/8 -1.7/+0.3, MustFixSelf -6.6, Strategy 2 -0.6,
+    Weight2 0/3 -3.5/-7.6, ScoreMultipliers=0 -0.1 (s.e. about 0.2 points).
+  * How runs end: found runs sit at about 9 wac-a-mole primes out of balance (the same equilibrium as failing
+    runs) and collapse to 0 in the last few steps (8.4 out 10 steps before); failing runs visit ~3000 distinct
+    states (no cycling), never come closer than a median 15 to the target and end ~40 primes wrong by 1-2, half too
+    high, half too low. No small set of primes is to blame.
+  * Tried and dropped: (1) best single move (every K steps try every wac-a-mole prime at +-1..3 and take the best
+    score): K=1 finds nothing, K=10 -6.3, K=100 0 -- greedy descent traps the walk; (2) the same, taking only a move
+    that leaves no prime out of balance: +0.2..+0.5 at up to 10x CPU, so finishing moves the walk misses are rare;
+    (3) work_on_semis returning all its passes' changes (the open item above): -0.4.
+  * So success is entering the target's basin from a ~10-mole random walk. Ideas left: changes that lower the
+    equilibrium mole count (moves chosen to disturb fewer balanced primes), or a different walk altogether.
 
 **Phase 4 — GPU** (experimental)
 * Only after phase 2's dense, map-free state: one warp per walker, chain DB in L2/shared. Search tree branchiness makes this a research item, not a sure win.

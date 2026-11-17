@@ -117,6 +117,8 @@ the nodes kept/tested at each depth and the share of CPU spent walking the tree.
 the band between c and the last ZPrune value, e.g. `ZPrune6=80` with `ZPruneLeafMin=60` searches the 60-80% shell
 that searches of the most likely leaves skipped (`zsq_stats.py --zprune ... --leaf-min 60` gives its share).
 
+LeafLog, NearMissLog and DataLog also work with `-r`.
+
 `ContinueAfterBalance=N` (default 0): when wac-a-mole balances the middle primes
 but the result is not an MPFN (and no substitution makes one), change the power
 of k random wac-a-mole primes by one and rebalance, up to N more times, using the

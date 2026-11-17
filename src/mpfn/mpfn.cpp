@@ -3843,6 +3843,31 @@ int __cdecl main (int argc, char *argv[])
 
 // Do the operation requested in the command line.
 
+// Logs (searches and refinds)
+
+	std::ofstream leaf_log_file;
+	if (LEAF_LOG[0]) {
+		leaf_log_file.open (LEAF_LOG);
+		if (!leaf_log_file) { std::cout << "Cannot open LeafLog file " << LEAF_LOG << '\n'; return (1); }
+		leaf_log_file << leaf_log_header ();
+		main_context.leaf_log = &leaf_log_file;
+	}
+	std::ofstream near_miss_file;
+	if (NEAR_MISS_LOG[0]) {
+		near_miss_file.open (NEAR_MISS_LOG);
+		if (!near_miss_file) { std::cout << "Cannot open NearMissLog file " << NEAR_MISS_LOG << '\n'; return (1); }
+		main_context.near_miss = &near_miss_file;
+	}
+	std::ofstream data_log_file;
+	if (DATA_LOG[0]) {
+		data_log_file.open (DATA_LOG);
+		if (!data_log_file) { std::cout << "Cannot open DataLog file " << DATA_LOG << '\n'; return (1); }
+		data_log_file << "# B,two_power,leaf,continue,steps_used,net2,net(search primes...),medium_above_one,mpfn\n"
+				 "# T,two_power,leaf,step,moles_out,score,net2,net(search primes...),medium_above_one,semis_out\n"
+				 "# E,two_power,leaf,balanced,steps_used,continues\n";
+		main_context.data_log = &data_log_file;
+	}
+
 	if (verifying) {
 		std::cout << "Verifying the mpfn database.\n" << std::flush;
 		verifyMpfnDatabase ();
@@ -3854,29 +3879,7 @@ int __cdecl main (int argc, char *argv[])
 		chartMpfnDatabase ();
 	} else {
 		int	orig_hyperpower = HYPERPOWER;
-		std::ofstream leaf_log_file;
 		SEARCHING = TRUE;
-		if (LEAF_LOG[0]) {
-			leaf_log_file.open (LEAF_LOG);
-			if (!leaf_log_file) { std::cout << "Cannot open LeafLog file " << LEAF_LOG << '\n'; return (1); }
-			leaf_log_file << leaf_log_header ();
-			main_context.leaf_log = &leaf_log_file;
-		}
-		std::ofstream near_miss_file;
-		if (NEAR_MISS_LOG[0]) {
-			near_miss_file.open (NEAR_MISS_LOG);
-			if (!near_miss_file) { std::cout << "Cannot open NearMissLog file " << NEAR_MISS_LOG << '\n'; return (1); }
-			main_context.near_miss = &near_miss_file;
-		}
-		std::ofstream data_log_file;
-		if (DATA_LOG[0]) {
-			data_log_file.open (DATA_LOG);
-			if (!data_log_file) { std::cout << "Cannot open DataLog file " << DATA_LOG << '\n'; return (1); }
-			data_log_file << "# B,two_power,leaf,continue,steps_used,net2,net(search primes...),medium_above_one,mpfn\n"
-					 "# T,two_power,leaf,step,moles_out,score,net2,net(search primes...),medium_above_one,semis_out\n"
-					 "# E,two_power,leaf,balanced,steps_used,continues\n";
-			main_context.data_log = &data_log_file;
-		}
 		if (effective)
 			std::cout << "Searching for MPFNs from effective 2^" << pow2 << " to 2^" << pow2end << ".\n" << std::flush;
 		else
