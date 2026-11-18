@@ -532,6 +532,15 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     a cycle: 121 distinct states in 3000 steps, 2120 revisits, 20% end balanced at another state, closest approach
     10. At 214..280 it is a free random walk: 2988 distinct states, 12 revisits, 1% balanced elsewhere, closest
     approach 23. A kick breaks a cycle; it adds nothing to a walk that never repeats.
+  * Kick overflow (found from "Sigma chain not found: 193^17" in a depth-5 effective 120..213 search). A kick sets the
+    move to +3 whatever the prime's net count; the prime stays out of balance, so the next kick often picks it again:
+    in 730 of 1285 failing runs a prime went 0->3->6->9 by three kicks in a row. Its net count is then -9 or -10, but
+    163, 167, 179, 191, 193 and 199 have 4-bit fields (-7..8): it wrapped to +7/+6 and the next move asked for power
+    16/17, with no chain. With PerturbateLow=0 no run did this (0 against 1285 in 5 minutes). PerturbateGuard=1 (now
+    the default) skips a kick whose result does not fit the field; 2 also skips kicks on over-supplied primes (net < 0).
+    Hard set (479, 40 seeds): old 0.208, guard 0/1/2 0.204/0.204/0.145, no kicks 0.009. All 2587 below effective 213
+    (24 seeds): old 0.860, guard 0/1 0.860/0.861. So the ratchet is what helps and the wrap did no measurable harm;
+    the guard only stops the overflow. Other net counts could in principle overflow the same way (not checked).
   * Left: the ~18 MPFNs above 2^250 not found in 40 x 30000 steps, and the ~100 below 2^100 still never found at
     N=5 (many share their leaf with another MPFN that wins).
 
