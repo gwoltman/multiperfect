@@ -2578,7 +2578,8 @@ int search_state::work_on_semis (
 				trial_net_powers->sub (sc->get_small_powers ());
 			}
 			if (new_power > 0) {
-				sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, new_power);
+				// Quiet: a missing chain keeps the old power
+				sc = prime_database.carefully_get_sigma_chain (p, new_power);
 				if (sc == NULL) {
 					new_power = old_power;
 					sc = sigma_chain_database.get_sigma_chain (p, new_power);
@@ -3601,7 +3602,7 @@ void search_state::fix_locked_primes (
 			new_power = 0;
 		else {
 			new_power = self_feed_power (p, old_power, new_power);
-			sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, new_power);
+			sc = prime_database.carefully_get_sigma_chain (p, new_power);
 			if (sc == NULL) new_power = 0;
 			else net_powers[SEARCH_DEPTH].add (sc->get_small_powers ());
 		}
