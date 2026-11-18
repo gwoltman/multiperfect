@@ -269,7 +269,7 @@ int	PERTURBATE_LOW = 10;
 int	PERTURBATE_LOW_LIMIT = 213;
 int	PERTURBATE_AFTER = 0;
 int	UNIT_WINDOW = 256;			// UnitWindow=n: Threads lists at most n * Threads subtrees ahead of the output
-int	PERTURBATE_GUARD = 1;			// PerturbateGuard: 0 = only a chain must exist, 1 = also keep the net in its bit field, 2 = also no kick when net < 0
+int	PERTURBATE_GUARD = 1;			// PerturbateGuard: a kick that would overflow a net count: 0 = do it anyway, 1 = skip it, 2 = shrink it to fit
 int	PERTURBATE_AMOUNT = 3;			// PerturbateAmount=a: a kick adds a powers (negative: a random 1..-a)
 int	FIRST_BEST_TRIALS = 3;
 int	SEARCH_LOOPS = 1;
@@ -1511,14 +1511,15 @@ public:
 	uint64_t balanced_state_hash ();
 	void fix_locked_primes (unsigned char *locked_list);
 	int self_feed_power (ID p, int old_power, int new_power);
-	// A kick raises p by a instead of by its net count.  It needs a chain for the new power.  PerturbateGuard 1 (default)
-	// also skips it when p's net count after the kick would not fit p's bit field: the next kick often picks the same
-	// prime (0->3->6->9), and 163..199 hold only -7..8, so -9 wrapped to +7 and sent p to powers 15-19.  PerturbateGuard 2
-	// also skips kicks on a prime that already has more copies than it needs (net < 0); that ratchet is most of what
-	// kicks do, and the hard MPFNs below effective 213 fall from 0.204 to 0.145 per pass without it.
-	bool kick_ok (ID p, int net, int old_power, int a)
-		{ return ((PERTURBATE_GUARD < 2 || net >= 0) && (PERTURBATE_GUARD < 1 || net - a >= -small_prime_fields[p].zero) &&
-			  prime_database.carefully_get_sigma_chain (p, old_power + a) != NULL); }
+	// A kick raises p by a instead of by its net count; it returns the size of the kick, 0 for none.  The new power needs
+	// a chain.  The next kick often picks the same prime (0->3->6->9), and 163..199 hold their net count in only 4 bits
+	// (-7..8), so -9 wrapped to +7 and sent p to powers 15-19.  PerturbateGuard 1 (default) skips a kick that would push
+	// the net count out of p's bit field, 2 instead shrinks it to the largest that fits, 0 does neither (the old behavior).
+	int kick_size (ID p, int net, int old_power, int a)
+		{ int floor = -small_prime_fields[p].zero;
+		  if (PERTURBATE_GUARD && net - a < floor) { if (PERTURBATE_GUARD == 1) return (0); a = net - floor; }
+		  if (a <= 0 || prime_database.carefully_get_sigma_chain (p, old_power + a) == NULL) return (0);
+		  return (a); }
 	int kick_amount () { return (PERTURBATE_AMOUNT > 0 ? PERTURBATE_AMOUNT : 1 + (int) ctx->rs.next255 () % -PERTURBATE_AMOUNT); }
 
 #if NUM_SEMI_SMALL_PRIMES > 0
@@ -3435,7 +3436,8 @@ int search_state::wac_a_mole (
 			// Introduce a random perturbation.  This might knock us out of a loop and perhaps set us on course to find a real solution.
 			if (--perturbate_count == 0) {
 				int a = kick_amount ();
-				if (kick_ok (p, more_power, old_power, a)) { more_power = a; perturbed = true; }
+				a = kick_size (p, more_power, old_power, a);
+				if (a) { more_power = a; perturbed = true; }
 				perturbate_count = perturbate;
 			}
 
@@ -3489,7 +3491,8 @@ int search_state::wac_a_mole (
 			bool	perturbed = false;
 			if (--perturbate_count == 0) {
 				int a = kick_amount ();
-				if (kick_ok (p, more_power, old_power, a)) { more_power = a; perturbed = true; }
+				a = kick_size (p, more_power, old_power, a);
+				if (a) { more_power = a; perturbed = true; }
 				perturbate_count = perturbate;
 			}
 
