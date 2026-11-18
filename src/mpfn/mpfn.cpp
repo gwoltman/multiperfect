@@ -3439,15 +3439,14 @@ int search_state::wac_a_mole (
 			}
 			if (!perturbed && new_power > 0) new_power = self_feed_power (p, old_power, new_power);
 
+			// A move past the chain database (usually after a kick raised p) is skipped rather than ending the run
+			sigma_chain *new_sc = new_power ? prime_database.carefully_get_sigma_chain (p, new_power) : NULL;
+			if (new_power && new_sc == NULL) continue;
 			if (old_power) {
 				sc = sigma_chain_database.get_sigma_chain (p, old_power);
 				net_powers[SEARCH_DEPTH].sub (sc->get_small_powers ());
 			}
-			if (new_power) {
-				sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, new_power);
-				if (sc == NULL) return (FALSE);
-				net_powers[SEARCH_DEPTH].add (sc->get_small_powers ());
-			}
+			if (new_power) net_powers[SEARCH_DEPTH].add (new_sc->get_small_powers ());
 			semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH], semis_locked_list);
 			score1.score_it (&net_powers[SEARCH_DEPTH]);
 			small_powers[p] = (unsigned char) new_power;
@@ -3505,8 +3504,12 @@ int search_state::wac_a_mole (
 				src_net_powers = &trial_net_powers;
 			}
 			if (new_power) {
-				sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, new_power);
-				if (sc == NULL) return (FALSE);
+				sc = prime_database.carefully_get_sigma_chain (p, new_power);
+				// A move past the chain database (usually after a kick raised p) is skipped rather than ending the run
+				if (sc == NULL) {
+					if (score1.get_num_needing_work () == 0) break;
+					else continue;
+				}
 				trial_net_powers.add (src_net_powers, sc->get_small_powers ());
 			}
 
