@@ -149,12 +149,26 @@ can never conflict: about 2230 medium primes instead of 2958, 34% fewer medium-l
 entries. The rebuild takes about a second; 2^60..2^70 finds the same MPFNs with the same
 statistics, and 2^290 runs at the same speed.
 
-`HistogramFile=<file>` appends, after each 2^k, a block starting `2^k effective E samples S`
-(S = medium-prime checks sampled, one in four), then `M p n1 n2` for each medium prime p
-generated at least once in n1 samples (at least twice in n2), `H p c0 c1 ...` the number of
-samples in which small prime p had power 0, 1, ... (the last of 64 bins counts 63 and
-higher), and `T p c0 c1 ...` the powers wac-a-mole tried for wac-a-mole prime p. It costs
+`HistogramFile=<file>` appends, after each 2^k, a block starting
+`2^k effective E samples S net samples S0 S1` (S = medium-prime checks sampled, one in
+four), then `M p n1 n2` for each medium prime p generated at least once in n1 samples (at
+least twice in n2), `H p c0 c1 ...` the number of samples in which small prime p had power
+0, 1, ... (the last of 64 bins counts 63 and higher), `T p c0 c1 ...` the powers wac-a-mole
+tried for wac-a-mole prime p, and the small primes' net powers: `NS p v c c ...` at the start
+of wac-a-mole (S0 samples) and `NW p v c c ...` every `NetHistogramEvery` (default 64) steps
+during it (S1 samples), each the counts of nets v, v+1, ... (clamped to -64..63). It costs
 about 2% CPU, does not change the search, and gives the same file for any number of threads.
+
+`UnpackedStart=1` builds each leaf in unpacked net powers (a signed 16-bit lane for 2 and the
+search primes, 8-bit for the rest, so nothing can overflow): the search primes' chains, the
+medium repair at the leaf, and the first linear pass. Then every small prime whose net would
+not fit its packed bit field has its power changed by its net, as a linear-pass step does,
+repeated until all fit (at most 8 rounds), and only then are the nets copied into the packed
+fields; a leaf whose 2 or search prime would not fit is skipped. Use it with
+`LinearPasses=1`: without corrections it gives exactly the packed `LinearPasses=1` results,
+and one linear pass does not change how many known MPFNs `-r` re-finds (8 seeds). The search
+tree's pruning reads the unpacked nets, which are exact. `PruneStats=1` reports, per 2^k,
+the leaves packed, corrected (and the number of corrections) and skipped.
 
 LeafLog, NearMissLog and DataLog also work with `-r`.
 

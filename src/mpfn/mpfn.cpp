@@ -269,6 +269,13 @@ char	HISTOGRAM_FILE[260] = {0};
 // before searching each 2^k, keeping only that power of two's chain, so a prime met in only one of the chains left
 // (counting 2^k's) is a big prime that can never conflict rather than a medium prime
 int	BUILD_CHAINS = 0;
+// UnpackedStart=1: build each leaf in unpacked net powers (a signed lane per small prime, which cannot overflow): the search
+// primes' chains, the leaf's first linear pass (in the leaf's random order), then correct any prime whose net would not fit
+// its packed bit field (as a linear-pass step does, repeated up to 8 rounds), and only then copy into the packed fields.
+// A leaf whose 2 or search prime would not fit, or that does not settle, is skipped.  The medium repair and wac-a-mole
+// follow in the packed fields as before.  Without any correction this is exactly LinearPasses as before.
+int	UNPACKED_START = 0;
+int	NET_HISTOGRAM_EVERY = 64;	// HistogramFile: sample the net powers at wac-a-mole's start and every this many steps
 static std::string raw_chains;			// The raw chains, read once
 static thread_local bool medium_counts_valid = false;	// Cleared when medium_powers_above_one is reset or changed outside work_on_queue
 static inline void invalidate_medium_counts () { medium_counts_valid = false; }
@@ -895,6 +902,10 @@ struct search_stats {
 	unsigned long long traverse_ticks = 0;		// TSC ticks in traverse (walking and pruning the tree; never reset)
 	unsigned long long leaf_ticks = 0;		// ... in finish_search (wac-a-mole and the rest of each leaf)
 	unsigned long long woq_ticks = 0;		// ... in work_on_queue (part of leaf_ticks; PruneStats=1 only)
+	long long pack_leaves = 0;		// UnpackedStart: leaves packed (never reset)
+	long long pack_corrected = 0;		// ... that needed a correction to fit the packed fields
+	long long pack_corrections = 0;		// ... corrections made
+	long long pack_skipped = 0;		// ... leaves skipped (a search prime did not fit, a chain was missing, or no settling)
 	long long rebalanced = 0;		// ContinueAfterBalance: new balanced states found after the first (never reset)
 	long long rebalance_repeats = 0;	// ... balanced states already seen at this leaf
 	long long rebalance_winners = 0;	// ... MPFNs found from them
@@ -1179,6 +1190,51 @@ public:
 };
 
 
+// Unpacked net powers (UnpackedStart): one signed lane per small prime, 16 bits for IDs 0..15 (2 and the search primes,
+// whose nets run to several hundred during construction) and 8 bits for the rest.  Saturating arithmetic: a value that
+// runs away pins at its lane's limit, which no packed field can hold, so packing corrects or skips it.
+#define WIDE16	16
+#define WIDE8	(((NUM_SMALL_PRIMES - WIDE16) + 31) & ~31)
+struct wide_powers {
+	int16_t	w16[WIDE16];
+	int8_t	w8[WIDE8];
+	void clear () { memset (this, 0, sizeof (*this)); }
+	int get (ID p) const { return (p < WIDE16 ? w16[p] : w8[p - WIDE16]); }
+	// Add to one prime's lane (building sigma chains); returns false if the value does not fit the lane
+	bool add_one (ID p, int d) {
+		int v = get (p) + d;
+		if (p < WIDE16) { if (v < -32768 || v > 32767) return (false); w16[p] = (int16_t) v; }
+		else { if (v < -128 || v > 127) return (false); w8[p - WIDE16] = (int8_t) v; }
+		return (true);
+	}
+	void add (const wide_powers *a, const wide_powers *b) {
+		_mm256_storeu_si256 ((__m256i *) w16, _mm256_adds_epi16 (_mm256_loadu_si256 ((const __m256i *) a->w16), _mm256_loadu_si256 ((const __m256i *) b->w16)));
+		for (int i = 0; i < WIDE8; i += 32)
+			_mm256_storeu_si256 ((__m256i *) (w8 + i), _mm256_adds_epi8 (_mm256_loadu_si256 ((const __m256i *) (a->w8 + i)), _mm256_loadu_si256 ((const __m256i *) (b->w8 + i))));
+	}
+	void add (const wide_powers *b) { add (this, b); }
+	void sub (const wide_powers *b) {
+		_mm256_storeu_si256 ((__m256i *) w16, _mm256_subs_epi16 (_mm256_loadu_si256 ((const __m256i *) w16), _mm256_loadu_si256 ((const __m256i *) b->w16)));
+		for (int i = 0; i < WIDE8; i += 32)
+			_mm256_storeu_si256 ((__m256i *) (w8 + i), _mm256_subs_epi8 (_mm256_loadu_si256 ((const __m256i *) (w8 + i)), _mm256_loadu_si256 ((const __m256i *) (b->w8 + i))));
+	}
+};
+static_assert (WIDE16 > MAX_SEARCH_DEPTH, "2 and the search primes need 16-bit lanes");
+
+// Does net value v fit small prime p's packed bit field?  (b bits hold -(2^(b-1)-1) .. 2^(b-1))
+static inline bool fits_packed (ID p, int v) { const small_prime_field &f = small_prime_fields[p]; return (v >= -f.zero && v <= (int) f.mask - f.zero); }
+
+// Pack unpacked net powers (every value fits its field) into the excess-notation bit fields
+static void pack_net_powers (const wide_powers &w, small_prime_powers &out)
+{
+	for (int i = 0; i < NUM_SMALL_PRIME_WORDS; i++) out.c.Power64[i] = zerovals[i];
+	for (ID p = 0; p < NUM_SMALL_PRIMES; p++) {
+		const small_prime_field &f = small_prime_fields[p];
+		uint64_t field = (uint64_t) ((w.get (p) + f.zero) & f.mask);
+		out.c.Power64[f.word] = (out.c.Power64[f.word] & ~((uint64_t) f.mask << f.shift)) | (field << f.shift);
+	}
+}
+
 // This class is used in "scoring" our current search state and selecting a random small prime power to work on next
 
 class score_and_select {
@@ -1443,6 +1499,8 @@ public:
 	int16_t get_power () { return (Power); }
 	// Return the list of small prime powers
 	small_prime_powers *get_small_powers () { return (&Small); }
+	// ... unpacked (UnpackedStart)
+	wide_powers *get_wide () { return (&Wide); }
 	// Return the list of medium-sized prime powers
 	ID *get_medium_list () { return (MediumPrimeList); }
 	// Return the list of large-sized prime powers
@@ -1450,12 +1508,14 @@ public:
 	// Return the number of medium-sized prime powers
 	int get_num_medium () { return (NumMedium); }
 	// During sigma_chain init for medium primes, subtract one sigma chain from another
-	void sub_sc (sigma_chain *subsc) { get_small_powers()->sub (subsc->get_small_powers()); }
+	void sub_sc (sigma_chain *subsc) { get_small_powers()->sub (subsc->get_small_powers()); Wide.sub (subsc->get_wide ()); }
 	// Multiplier for computing mpfn_index
 
 private:
 	// Small prime numbers produced by this sigma chain
 	small_prime_powers Small;
+	// ... unpacked
+	wide_powers Wide;
 	// Number of medium sized primes in the list
 	int	NumMedium;
 	// List of medium-sized primes produced by this sigma chain
@@ -1588,6 +1648,7 @@ public:
 
 	// Set some initial state prior to doing a finish_search
 	void prep_for_search () {
+		wide_live = UNPACKED_START != 0;
 		memset (small_powers, 0, sizeof (small_powers));	// Clear the small powers
 		medium_powers_above_one.clear();			// Clear the medium powers
 		invalidate_medium_counts ();
@@ -1716,6 +1777,11 @@ private:
 	// The powers produced by the added sigma chains.  We track the difference between the power of added sigma chains and
 	// the powers produced by those sigma chains.  Snapshots of the "net" sigma chains are kept as we descend the search_depth primes.
 	small_prime_powers net_powers[MAX_SEARCH_DEPTH+1];	// The net powers, one for each level of the search tree
+	wide_powers wide_net[MAX_SEARCH_DEPTH+1];		// ... unpacked (kept for UnpackedStart)
+	bool	wide_live = false;				// UnpackedStart: wide_net[SEARCH_DEPTH] is the leaf's state (not yet packed)
+	// The net power of p at depth d, from the unpacked powers with UnpackedStart (exact) or else the packed ones
+	int net_get (int d, ID p) { return (UNPACKED_START ? wide_net[d].get (p) : net_powers[d].get (p)); }
+	bool unpacked_start ();
 	//std::map<ID,char> saved_medium_powers_above_one;	// Copy of the medium powers greater than one
 	int	search_depth;				// How far down the search depth tree we've descended
 public:
@@ -2114,6 +2180,8 @@ sigma_chain::sigma_chain (
 	Prime = prime;
 	Power = power;
 	Small.setInitial (prime, power);
+	Wide.clear ();
+	if (prime < NUM_SMALL_PRIMES) Wide.add_one (prime, -power);
 	prime_database.set_sigma_chain_count (prime, power);
 	if (ListBufferSize < 100) {
 		ListBuffer = (ID *) malloc (LIST_SIZE * sizeof (ID));
@@ -2134,6 +2202,11 @@ void sigma_chain::add_small (
 	int16_t pow)
 {
 	Small.add (prime, pow);
+	if (!Wide.add_one (prime, pow)) {
+		std::cout << "Sigma chain of " << prime_database.get_prime_string (Prime) << '^' << Power << " has " << prime_database.get_prime_string (prime)
+			  << '^' << pow << ", too many for its unpacked lane\n" << std::flush;
+		exit (1);
+	}
 }
 void sigma_chain::add_medium (
 	ID	prime)
@@ -2348,8 +2421,14 @@ struct histogram_data {
 	long long gen2[MAX_PRIME_DATABASE_SIZE];	// ... at least twice
 	long long held[NUM_SMALL_PRIMES][HIST_POWERS];	// ... in which the small prime had this power (the last bin: or more)
 	long long tried[NUM_SMALL_PRIMES][HIST_POWERS];	// Powers wac-a-mole tried for a wac-a-mole prime (every try)
+	long long net_samples[2];			// Net-power samples: at wac-a-mole's start, and every NetHistogramEvery steps
+	long long nets[2][NUM_SMALL_PRIMES][128];	// ... how often each prime's net was v (bin v + 64, clamped)
 	void add (const histogram_data &o) {
 		samples += o.samples;
+		for (int k = 0; k < 2; k++) {
+			net_samples[k] += o.net_samples[k];
+			for (int i = 0; i < NUM_SMALL_PRIMES; i++) for (int j = 0; j < 128; j++) nets[k][i][j] += o.nets[k][i][j];
+		}
 		for (int i = 0; i < MAX_PRIME_DATABASE_SIZE; i++) gen1[i] += o.gen1[i], gen2[i] += o.gen2[i];
 		for (int i = 0; i < NUM_SMALL_PRIMES; i++)
 			for (int j = 0; j < HIST_POWERS; j++) held[i][j] += o.held[i][j], tried[i][j] += o.tried[i][j];
@@ -2370,6 +2449,15 @@ static void hist_commit () {
 	hist_total->add (*hist_local);
 	memset (hist_local.get (), 0, sizeof (histogram_data));
 }
+// Sample every small prime's net power (kind 0: wac-a-mole's start, 1: during wac-a-mole)
+static void hist_nets (int kind, small_prime_powers &net) {
+	histogram_data &h = hist_mine ();
+	h.net_samples[kind]++;
+	for (ID p = 0; p < NUM_SMALL_PRIMES; p++) {
+		int v = net.get (p) + 64;
+		h.nets[kind][p][v < 0 ? 0 : v > 127 ? 127 : v]++;
+	}
+}
 static inline void hist_tried (ID p, int power) {
 	if (HISTOGRAM_FILE[0]) hist_mine ().tried[p][power < HIST_POWERS ? power : HIST_POWERS-1]++;
 }
@@ -2381,7 +2469,7 @@ static void hist_write (int two_power, int effective_power) {
 	histogram_data &h = *hist_total;
 	FILE *f = fopen (HISTOGRAM_FILE, "a");
 	if (f == NULL) { std::cout << "Cannot open " << HISTOGRAM_FILE << '\n'; return; }
-	fprintf (f, "2^%d effective %d samples %lld\n", two_power, effective_power, h.samples);
+	fprintf (f, "2^%d effective %d samples %lld net samples %lld %lld\n", two_power, effective_power, h.samples, h.net_samples[0], h.net_samples[1]);
 	for (int i = 0; i < MAX_PRIME_DATABASE_SIZE; i++)
 		if (h.gen1[i]) fprintf (f, "M %s %lld %lld\n", prime_database.get_prime_string ((ID) i), h.gen1[i], h.gen2[i]);
 	for (int i = 0; i < NUM_SMALL_PRIMES; i++) {
@@ -2392,6 +2480,17 @@ static void hist_write (int two_power, int effective_power) {
 			if (last < 0) continue;
 			fprintf (f, "%c %s", kind ? 'T' : 'H', prime_database.get_prime_string ((ID) i));
 			for (int j = 0; j <= last; j++) fprintf (f, " %lld", row[j]);
+			fprintf (f, "\n");
+		}
+	}
+	// Net powers: "NS p v c c ..." (at wac-a-mole's start) and "NW p v c c ..." (during it): counts of nets v, v+1, ...
+	for (int kind = 0; kind < 2; kind++) {
+		for (int i = 0; i < NUM_SMALL_PRIMES; i++) {
+			int	lo = -1, hi = -1;
+			for (int j = 0; j < 128; j++) if (h.nets[kind][i][j]) { if (lo < 0) lo = j; hi = j; }
+			if (lo < 0) continue;
+			fprintf (f, "%s %s %d", kind ? "NW" : "NS", prime_database.get_prime_string ((ID) i), lo - 64);
+			for (int j = lo; j <= hi; j++) fprintf (f, " %lld", h.nets[kind][i][j]);
 			fprintf (f, "\n");
 		}
 	}
@@ -2617,6 +2716,7 @@ void search_state::work_on_queue_full (
 			if (old_power > 1) {
 				sc = sigma_chain_database.get_sigma_chain (p, old_power);
 				net_powers[SEARCH_DEPTH].sub (sc->get_small_powers ());
+				if (wide_live) wide_net[SEARCH_DEPTH].sub (sc->get_wide ());
 				for (m = sc->get_medium_list (); *m; m++) {
 					medium_powers[*m]--;
 					if (*m == failed_chain) failed_chain = 0;
@@ -2637,6 +2737,7 @@ void search_state::work_on_queue_full (
 					medium_powers_above_one.erase (p);
 				} else {
 					net_powers[SEARCH_DEPTH].add (sc->get_small_powers ());
+					if (wide_live) wide_net[SEARCH_DEPTH].add (sc->get_wide ());
 					for (m = sc->get_medium_list (); *m; m++) {
 						medium_powers[*m]++;
 						if (*m == failed_chain) failed_chain = 0;
@@ -2905,6 +3006,7 @@ void search_state::work_on_queue_tracked (
 			if (old_power > 1) {
 				sc = sigma_chain_database.get_sigma_chain (p, old_power);
 				net_powers[SEARCH_DEPTH].sub (sc->get_small_powers ());
+				if (wide_live) wide_net[SEARCH_DEPTH].sub (sc->get_wide ());
 				for (m = sc->get_medium_list (); *m; m++) {
 					T.add (*m, -1);
 					if (*m == failed_chain) failed_chain = 0;
@@ -2927,6 +3029,7 @@ void search_state::work_on_queue_tracked (
 					T.set_above (p, 0);
 				} else {
 					net_powers[SEARCH_DEPTH].add (sc->get_small_powers ());
+					if (wide_live) wide_net[SEARCH_DEPTH].add (sc->get_wide ());
 					for (m = sc->get_medium_list (); *m; m++) {
 						T.add (*m, 1);
 						if (*m == failed_chain) failed_chain = 0;
@@ -3213,6 +3316,7 @@ void search_state::add2 (sigma_chain *sc)
 	medium_powers_above_one.clear ();
 	invalidate_medium_counts ();
 	net_powers[0] = *sc->get_small_powers ();
+	wide_net[0] = *sc->get_wide ();
 	search_powers[0] = sc->get_power ();
 	search_depth = 0;
 	effective_pow2 = -net_powers[0].get2 ();
@@ -3225,10 +3329,11 @@ bool search_state::add_next_search_power (sigma_chain *sc)
 {
 	ID	p = sc->get_prime ();
 	net_powers[p].add (&net_powers[search_depth], sc->get_small_powers ());
+	wide_net[p].add (&wide_net[search_depth], sc->get_wide ());
 	search_powers[p] = sc->get_power ();
 	search_depth = p;
 	if (!test_heuristics ()) return (FALSE);
-	for (p = p + 1; p <= SEARCH_DEPTH; p++) net_powers[p] = net_powers[p-1];
+	for (p = p + 1; p <= SEARCH_DEPTH; p++) net_powers[p] = net_powers[p-1], wide_net[p] = wide_net[p-1];
 	return (TRUE);
 }
 
@@ -3249,7 +3354,7 @@ bool search_state::test_heuristics (
 
 // Keep the node when the sum of z^2 over the search primes so far is within the chi-square cutoff for this depth
 
-	pow2 = -net_powers[search_depth].get2();			// Number of 2's we need to generate
+	pow2 = -net_get (search_depth, 0);			// Number of 2's we need to generate
 	ctx->stats.tested[search_depth]++;
 
 	float	sum = 0.0f;
@@ -3257,7 +3362,7 @@ bool search_state::test_heuristics (
 	for (p = 1; p <= search_depth; p++) {
 		float	avg, stdev, z;
 		heuristic_stats (search_depth, p, pow2, &avg, &stdev);
-		z = ((float) -net_powers[search_depth].getPower(p) / (float) pow2 - avg) / stdev;
+		z = ((float) -net_get (search_depth, p) / (float) pow2 - avg) / stdev;
 		sum += z * z;
 		if (sum > ZPRUNE_R2[search_depth]) return (FALSE);
 	}
@@ -3273,13 +3378,13 @@ int search_state::min_heuristic_power ()
 	ID	p;
 	float	avg, stdev, stdev_lo;
 
-	pow2 = -net_powers[search_depth-1].get2();			// Number of 2's we need to generate
+	pow2 = -net_get (search_depth-1, 0);			// Number of 2's we need to generate
 
 	p = search_depth;
 	heuristic_stats (search_depth, p, pow2, &avg, &stdev);
 	stdev_lo = (sqrtf (ZPRUNE_R2[search_depth]) + HEURISTIC_WINDOW) * stdev;	// (Largest |z| the cutoff allows + window margin) * std deviation
 	// Mininum power is fewest number of p's we expect to generate plus the number of p's we already have
-	min_power = (int) ((float) pow2 * (avg - stdev_lo)) + net_powers[search_depth-1].getPower(p);
+	min_power = (int) ((float) pow2 * (avg - stdev_lo)) + net_get (search_depth-1, p);
 	if (min_power < 0) min_power = 0;
 
 	return (min_power);
@@ -3291,13 +3396,13 @@ int search_state::max_heuristic_power () {
 	ID	p;
 	float	avg, stdev, stdev_hi;
 
-	pow2 = -net_powers[search_depth-1].get2();			// Number of 2's we need to generate
+	pow2 = -net_get (search_depth-1, 0);			// Number of 2's we need to generate
 
 	p = search_depth;
 	heuristic_stats (search_depth, p, pow2, &avg, &stdev);
 	stdev_hi = (sqrtf (ZPRUNE_R2[search_depth]) + HEURISTIC_WINDOW) * stdev;	// (Largest |z| the cutoff allows + window margin) * std deviation
 	// Maxinum power is maximum number of p's we expect to generate minus the number of p's we already have
-	max_power = (int) ((float) pow2 * (avg + stdev_hi)) - net_powers[search_depth-1].getPower(p);
+	max_power = (int) ((float) pow2 * (avg + stdev_hi)) - net_get (search_depth-1, p);
 	return (max_power);
 }
 
@@ -3308,7 +3413,7 @@ void search_state::output_prune_reason ()
 	int	pow2;
 	ID	p;
 
-	pow2 = -net_powers[search_depth].get2();			// Number of 2's we need to generate
+	pow2 = -net_get (search_depth, 0);			// Number of 2's we need to generate
 	if (pow2 <= 0) {
 		*ctx->out << "Power2 to generate is " << pow2 << '\n';
 		return;
@@ -3318,7 +3423,7 @@ void search_state::output_prune_reason ()
 	for (p = 1; p <= search_depth; p++) {
 		float	power, avg, stdev, z;
 
-		power = (float) -net_powers[search_depth].getPower(p);	// Number of p's we need to generate
+		power = (float) -net_get (search_depth, p);	// Number of p's we need to generate
 		heuristic_stats (search_depth, p, pow2, &avg, &stdev);
 		z = (power / (float) pow2 - avg) / stdev;
 		sum += z * z;
@@ -3500,6 +3605,7 @@ bool search_state::traverse_untimed (
 		// Add the sigma chain
 		sc = sigma_chain_database.get_sigma_chain (search_depth, power);
 		net_powers[search_depth].add (&net_powers[search_depth-1], sc->get_small_powers ());
+		wide_net[search_depth].add (&wide_net[search_depth-1], sc->get_wide ());
 		search_powers[search_depth] = power;
 
 		// Check for an early prune
@@ -3526,6 +3632,78 @@ bool search_state::traverse_untimed (
 
 	// Return success
 	return (TRUE);
+}
+
+// UnpackedStart: finish building the leaf in the unpacked net powers and pack it.  The first linear pass is the same as the
+// packed one (same random order, same random stream use); then each small prime whose net would not fit its packed field
+// gets its power changed by its net, as a linear-pass step does, until everything fits (at most 8 rounds).  Returns
+// false to skip the leaf: 2 or a search prime does not fit, a needed sigma chain is missing, or it does not settle.
+bool search_state::unpacked_start ()
+{
+	wide_powers &w = wide_net[SEARCH_DEPTH];
+	search_stats &st = ctx->stats;
+	sigma_chain *sc;
+	int	i, round, corrections = 0;
+
+	st.pack_leaves++;
+	if (LINEAR_PASSES > 0) {
+		if (ctx->rs.randoms_index >= 2048) ctx->rs.randoms_index = 0;
+		for (i = 0; i < NUM_LINEAR_SMALL_PRIMES; i++) {
+			int	power, more_power;
+			unsigned char p;
+			p = randoms[ctx->rs.randoms_index++];
+			if (p == HYPERPOWER) continue;
+			more_power = w.get (p);
+			net_stat (0, p, more_power);
+			more_power += LINEAR_HYPERPOWER;
+			if (more_power == 0) continue;
+			power = small_powers[p];
+			if (power) w.sub (sigma_chain_database.get_sigma_chain (p, power)->get_wide ());
+			power += more_power;
+			if (power <= 0) power = 0;
+			else {
+				sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, power);
+				if (sc == NULL) { wide_live = false; st.pack_skipped++; return (false); }
+				w.add (sc->get_wide ());
+			}
+			small_powers[p] = (unsigned char) power;
+		}
+	}
+
+	// Correct the primes whose nets would not fit their packed fields
+	for (round = 0; ; round++) {
+		int	fixed = 0;
+		for (ID p = 0; p < NUM_SMALL_PRIMES; p++) {
+			int	net = w.get (p), power;
+			if (fits_packed (p, net)) continue;
+			if (p <= SEARCH_DEPTH || round == 8) { wide_live = false; st.pack_skipped++; return (false); }
+			power = small_powers[p];
+			if (power) w.sub (sigma_chain_database.get_sigma_chain (p, power)->get_wide ());
+			power += net;
+			if (power <= 0) power = 0;
+			else {
+				sc = prime_database.carefully_get_sigma_chain (p, power);
+				if (sc == NULL) { wide_live = false; st.pack_skipped++; return (false); }
+				w.add (sc->get_wide ());
+			}
+			small_powers[p] = (unsigned char) power;
+			fixed++;
+		}
+		if (fixed == 0) break;
+		corrections += fixed;
+	}
+	if (corrections) st.pack_corrected++, st.pack_corrections += corrections;
+
+	// Pack, then the first pass's medium repair and semis, as the packed linear pass does
+	pack_net_powers (w, net_powers[SEARCH_DEPTH]);
+	wide_live = false;
+	if (LINEAR_PASSES > 0) {
+		work_on_queue ();
+#if NUM_SEMI_SMALL_PRIMES > 0
+		work_on_semis (small_powers, &net_powers[SEARCH_DEPTH]);
+#endif
+	}
+	return (true);
 }
 
 // Finish off an MPFN search.
@@ -3559,9 +3737,13 @@ void search_state::finish_search_untimed ()
 		if (! find_hyperpower ()) return;
 	}
 
+// UnpackedStart: the first linear pass, corrections and packing (and that pass's medium repair and semis)
+
+	if (UNPACKED_START && !unpacked_start ()) goto exit;
+
 // Do some configurable number of linear "passes" where each small prime is adjusted once
 
-	for (pass = 0; pass < LINEAR_PASSES; pass++) {
+	for (pass = UNPACKED_START && LINEAR_PASSES > 0 ? 1 : 0; pass < LINEAR_PASSES; pass++) {
 		if (ctx->rs.randoms_index >= 2048) ctx->rs.randoms_index = 0;
 		for (i = 0; i < NUM_LINEAR_SMALL_PRIMES; i++) {
 			int	power, more_power;
@@ -3945,6 +4127,11 @@ int search_state::wac_a_mole (
 // RepairNow=1: repair medium conflicts as soon as the last step created one, not at the next periodic check
 
 		if (CONFLICT_STATS) conflict_stats_step (cstats_step = settle - count + 1);
+		if (HISTOGRAM_FILE[0]) {
+			int	step = data_step_base + settle - count;
+			if (step == 0) hist_nets (0, net_powers[SEARCH_DEPTH]);
+			else if (step % NET_HISTOGRAM_EVERY == 0) hist_nets (1, net_powers[SEARCH_DEPTH]);
+		}
 
 		if (REPAIR_NOW && medium_conflicts (small_powers)) {
 			work_on_queue ();
@@ -4044,6 +4231,7 @@ int search_state::wac_a_mole (
 			if (old_power) {
 				sc = sigma_chain_database.get_sigma_chain (p, old_power);
 				net_powers[SEARCH_DEPTH].sub (sc->get_small_powers ());
+				if (wide_live) wide_net[SEARCH_DEPTH].sub (sc->get_wide ());
 			}
 			if (new_power) net_powers[SEARCH_DEPTH].add (new_sc->get_small_powers ());
 			semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH], semis_locked_list);
@@ -4326,6 +4514,9 @@ int __cdecl main (int argc, char *argv[])
 	CONFLICT_STATS = IniGetInt (INI_FILE, "ConflictStats", 0);
 	IniGetString (INI_FILE, "HistogramFile", HISTOGRAM_FILE, sizeof (HISTOGRAM_FILE), "");
 	BUILD_CHAINS = IniGetInt (INI_FILE, "BuildChains", 0);
+	UNPACKED_START = (verifying || charting) ? 0 : IniGetInt (INI_FILE, "UnpackedStart", 0);
+	NET_HISTOGRAM_EVERY = IniGetInt (INI_FILE, "NetHistogramEvery", 64);
+	if (NET_HISTOGRAM_EVERY < 1) NET_HISTOGRAM_EVERY = 1;
 	if (HISTOGRAM_FILE[0] && !MEDIUM_COUNTS) { std::cout << "HistogramFile needs MediumCounts=1\n"; return (1); }
 	if (CONFLICT_WEIGHT || REPAIR_NOW || CONFLICT_STATS) MEDIUM_COUNTS = 1;
 	CONTINUE_AFTER_BALANCE = IniGetInt (INI_FILE, "ContinueAfterBalance", 0);
@@ -4624,7 +4815,12 @@ void printSearchSummary (
 		std::ostringstream wpct;
 		wpct << std::fixed << std::setprecision (1) << (l ? 100.0 * w / l : 0.0);
 		std::cout << "; tree walk " << pct.str () << "% of CPU (" << t / 1000000 << "M ticks), leaves " << l / 1000000 << "M ticks"
-			  << " (medium-prime checks " << wpct.str () << "%)\n" << std::flush;
+			  << " (medium-prime checks " << wpct.str () << "%)";
+		if (UNPACKED_START)
+			std::cout << "; packed " << after.pack_leaves - before.pack_leaves << " leaves, " << after.pack_corrected - before.pack_corrected
+				  << " corrected (" << after.pack_corrections - before.pack_corrections << " corrections), "
+				  << after.pack_skipped - before.pack_skipped << " skipped";
+		std::cout << '\n' << std::flush;
 	}
 }
 
@@ -5455,6 +5651,10 @@ void commit_stats (
 	st.traverse_ticks += u.traverse_ticks;
 	st.leaf_ticks += u.leaf_ticks;
 	st.woq_ticks += u.woq_ticks;
+	st.pack_leaves += u.pack_leaves;
+	st.pack_corrected += u.pack_corrected;
+	st.pack_corrections += u.pack_corrections;
+	st.pack_skipped += u.pack_skipped;
 	st.rebalanced += u.rebalanced;
 	st.rebalance_repeats += u.rebalance_repeats;
 	st.rebalance_winners += u.rebalance_winners;
@@ -5588,8 +5788,7 @@ void parallelSearch (
 // balanced states.
 float search_state::leaf_rank ()
 {
-	small_prime_powers *net = &net_powers[SEARCH_DEPTH];
-	int	pow2 = -net->get2 ();
+	int	pow2 = -net_get (SEARCH_DEPTH, 0);
 	float	sum = 0.0f;
 	ID	p;
 
@@ -5597,7 +5796,7 @@ float search_state::leaf_rank ()
 	for (p = 1; p <= SEARCH_DEPTH; p++) {
 		float	avg, stdev, z;
 		heuristic_stats (SEARCH_DEPTH, p, pow2, &avg, &stdev);
-		z = ((float) -net->getPower (p) / (float) pow2 - avg) / stdev;
+		z = ((float) -net_get (SEARCH_DEPTH, p) / (float) pow2 - avg) / stdev;
 		sum += z * z;
 	}
 	return (sum);
@@ -5624,6 +5823,7 @@ void search_state::rebuild_leaf (
 	for (int d = 1; d <= SEARCH_DEPTH; d++) {
 		sigma_chain *sc = sigma_chain_database.get_sigma_chain (d, leaf.powers[d]);
 		net_powers[d].add (&net_powers[d-1], sc->get_small_powers ());
+		wide_net[d].add (&wide_net[d-1], sc->get_wide ());
 		search_powers[d] = leaf.powers[d];
 	}
 	search_depth = SEARCH_DEPTH;
