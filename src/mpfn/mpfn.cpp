@@ -257,6 +257,9 @@ int	MEDIUM_COUNTS_CHECK = 0;
 int	CONFLICT_WEIGHT = 0;
 // RepairNow=1 (needs MediumCounts=1): repair medium conflicts right after the wac-a-mole step that created them
 int	REPAIR_NOW = 0;
+// ConflictStats=1 (needs Threads=1): follow every medium conflict wac-a-mole creates and how it ends, and whether each
+// first-better-of trial creates one; print a summary with each stats line.  Does not change the search.
+int	CONFLICT_STATS = 0;
 static thread_local bool medium_counts_valid = false;	// Cleared when medium_powers_above_one is reset or changed outside work_on_queue
 static inline void invalidate_medium_counts () { medium_counts_valid = false; }
 // ContinueAfterBalance=N: after wac-a-mole balances the middle primes without making an MPFN, kick k random wac-a-mole
@@ -1579,6 +1582,7 @@ public:
 	void work_on_queue_full (unsigned char *contributing_small_primes, bool count_in_stats);
 	void work_on_queue_tracked (unsigned char *contributing_small_primes, bool count_in_stats);
 	void medium_sync (const unsigned char *powers);
+	void conflict_stats_step (int step);
 	int medium_conflicts (const unsigned char *powers);
 	int is_conflicted () { return (conflicted); }
 
@@ -2268,6 +2272,59 @@ struct medium_tracker {
 };
 static thread_local medium_tracker medium_track;
 
+// ConflictStats=1 (one thread): what happens to the medium conflicts wac-a-mole creates
+struct conflict_statistics {
+	long long steps = 0;			// wac-a-mole steps
+	long long born = 0;			// Mediums that went out of balance (seen at the start of a step)
+	long long born_after_check = 0;		// ... right after a periodic medium check (its work_on_semis or an unfinished repair)
+	long long whacked = 0;			// ... back in balance through whacking, before any repair
+	long long repaired = 0;			// ... repaired by work_on_queue
+	long long missing = 0;			// ... whose repair needed a sigma chain that is missing
+	long long open_at_end = 0;		// ... still out of balance when the leaf's wac-a-mole run ended
+	long long whacked_age[6] = {0}, repaired_age[6] = {0};	// Steps until then: 1, 2-5, 6-10, 11-20, 21-50, 51+
+	long long trial_steps = 0;		// first-better-of steps that ran at least one trial
+	long long trials = 0, trials_clean = 0;	// Trials, and those creating no new out-of-balance medium
+	long long steps_any_clean = 0;		// Steps where at least one trial tried was clean
+	long long accepted = 0, accepted_clean = 0;	// Steps that took a trial, and those whose trial was clean
+	long long accepted_conflict_clean_tried = 0;	// Took a conflicting trial although a clean one was tried (and lost on score)
+	long long new_conflicts = 0;		// Out-of-balance mediums the accepted trials created
+	long long runs = 0, runs_balanced = 0;	// wac-a-mole runs, and those that balanced the middle primes
+	long long runs_failed_open = 0;		// Failed runs that ended with a medium out of balance or a failed repair
+	long long by_medium[MAX_PRIME_DATABASE_SIZE] = {0};	// Conflicts born per medium
+};
+static conflict_statistics cstats;
+static std::vector<ID> cstats_pending;		// Mediums out of balance being followed
+static int cstats_born_step[MAX_PRIME_DATABASE_SIZE];
+static bool cstats_after_check = false;
+static int cstats_step = 0;			// The current wac-a-mole step (1, 2, ...), for the ages
+
+static int cstats_bucket (int age) { return age <= 1 ? 0 : age <= 5 ? 1 : age <= 10 ? 2 : age <= 20 ? 3 : age <= 50 ? 4 : 5; }
+
+static void print_conflict_stats (std::ostream &out)
+{
+	conflict_statistics &c = cstats;
+	auto pct = [] (long long a, long long b) { std::ostringstream o; o << std::fixed << std::setprecision (1) << (b ? 100.0 * a / b : 0.0) << '%'; return o.str (); };
+	out << "Conflicts: " << c.born << " born in " << c.steps << " steps (" << pct (c.born_after_check, c.born) << " right after a check); whacked away "
+	    << c.whacked << " (" << pct (c.whacked, c.born) << "), repaired " << c.repaired << " (" << pct (c.repaired, c.born) << ", "
+	    << c.missing << " missing chain), open at leaf end " << c.open_at_end << '\n';
+	out << "  age when whacked away / repaired (1, 2-5, 6-10, 11-20, 21-50, 51+ steps):";
+	for (int i = 0; i < 6; i++) out << ' ' << c.whacked_age[i];
+	out << " /";
+	for (int i = 0; i < 6; i++) out << ' ' << c.repaired_age[i];
+	out << '\n';
+	out << "  trials: " << c.trials << " in " << c.trial_steps << " steps, " << pct (c.trials_clean, c.trials) << " create no conflict; a clean trial among those tried in "
+	    << pct (c.steps_any_clean, c.trial_steps) << " of steps; accepted " << c.accepted << ", clean " << pct (c.accepted_clean, c.accepted)
+	    << ", conflicting although a clean one was tried " << c.accepted_conflict_clean_tried << ", conflicts created " << c.new_conflicts << '\n';
+	out << "  runs: " << c.runs << ", balanced " << c.runs_balanced << ", failed with a conflict open " << c.runs_failed_open
+	    << " of " << c.runs - c.runs_balanced << " failed\n";
+	std::vector<std::pair<long long, int>> top;
+	for (int i = 0; i < MAX_PRIME_DATABASE_SIZE; i++) if (c.by_medium[i]) top.push_back ({c.by_medium[i], i});
+	std::sort (top.rbegin (), top.rend ());
+	out << "  most conflicted:";
+	for (size_t i = 0; i < top.size () && i < 12; i++) out << ' ' << prime_database.get_prime_string ((ID) top[i].second) << '(' << pct (top[i].first, c.born) << ')';
+	out << '\n' << std::flush;
+}
+
 // The medium-prime list of each sigma chain of a small prime that is not searched, or NULL when the list is empty, in one
 // compact table indexed by small_medium_base[p] + power.  work_on_queue walks the lists of every small prime on each call;
 // most are empty, and finding that out through the sigma chain objects costs scattered cache misses.
@@ -2558,6 +2615,37 @@ int search_state::medium_conflicts (
 	return (medium_track.num_dirty);
 }
 
+// ConflictStats: at the start of a wac-a-mole step, note the mediums that went out of balance and those back in balance
+void search_state::conflict_stats_step (
+	int	step)
+{
+	medium_tracker &T = medium_track;
+	medium_sync (small_powers);
+	cstats.steps++;
+	// Pending mediums back in balance without a repair were whacked away
+	for (size_t i = 0; i < cstats_pending.size (); ) {
+		ID	m = cstats_pending[i];
+		if ((T.dirty[m >> 6] >> (m & 63)) & 1) { i++; continue; }
+		cstats.whacked++;
+		cstats.whacked_age[cstats_bucket (step - cstats_born_step[m])]++;
+		cstats_born_step[m] = 0;
+		cstats_pending[i] = cstats_pending.back (); cstats_pending.pop_back ();
+	}
+	// New ones
+	for (int w = 0; w < (MAX_PRIME_DATABASE_SIZE+63)/64; w++) {
+		for (uint64_t bits = T.dirty[w]; bits; bits &= bits - 1) {
+			ID	m = (ID) (w * 64 + _tzcnt_u64 (bits));
+			if (cstats_born_step[m]) continue;
+			cstats_born_step[m] = step;
+			cstats_pending.push_back (m);
+			cstats.born++;
+			cstats.born_after_check += cstats_after_check;
+			cstats.by_medium[m]++;
+		}
+	}
+	cstats_after_check = false;
+}
+
 // work_on_queue with the medium counts kept between calls (MediumCounts=1).  Makes the same changes as work_on_queue.
 void search_state::work_on_queue_tracked (
 	unsigned char *contributing_small_primes,
@@ -2569,6 +2657,7 @@ void search_state::work_on_queue_tracked (
 	int	i, done, pid;
 
 	medium_sync (small_powers);
+	cstats_after_check = true;
 
 	if (MEDIUM_COUNTS_CHECK) {	// Compare with a full rebuild
 		medium_power_counts &fresh = medium_power_scratch;
@@ -2630,6 +2719,14 @@ void search_state::work_on_queue_tracked (
 			// p is out of balance: undo its high-power sigma chain (count 0 or 1), or change it to the count
 			new_power = T.count[p];
 			old_power = T.above[p];
+			if (CONFLICT_STATS && cstats_born_step[p]) {
+				cstats.repaired++;
+				cstats.repaired_age[cstats_bucket (cstats_step - cstats_born_step[p])]++;
+				if (new_power > 1 && prime_database.carefully_get_sigma_chain (p, new_power) == NULL) cstats.missing++;
+				cstats_born_step[p] = 0;
+				for (size_t j = 0; j < cstats_pending.size (); j++)
+					if (cstats_pending[j] == p) { cstats_pending[j] = cstats_pending.back (); cstats_pending.pop_back (); break; }
+			}
 
 			// We'll need to rescan since we're about to add and subtract medium powers
 			done = FALSE;
@@ -3355,6 +3452,14 @@ void search_state::finish_search_untimed ()
 	data_step_base = SETTLE_COUNT - budget;
 	result = wac_a_mole (STRATEGY == 2 || STRATEGY == 4, STRATEGY >= 3, budget);
 	budget = wam_count;
+	if (CONFLICT_STATS) {
+		cstats.runs++;
+		if (result) cstats.runs_balanced++;
+		else if (!cstats_pending.empty () || conflicted) cstats.runs_failed_open++;
+		cstats.open_at_end += cstats_pending.size ();
+		for (ID m : cstats_pending) cstats_born_step[m] = 0;
+		cstats_pending.clear ();
+	}
 	if (data_traj) *ctx->data_log << "E," << search_powers[0] << ',' << data_leaf << ',' << (result ? 1 : 0) << ','
 				       << SETTLE_COUNT - budget << ',' << continues << '\n';
 	ran_wac_a_mole = TRUE;
@@ -3572,6 +3677,7 @@ exit:
 		if (SEARCH_LOOPS && st.badin > 0) *ctx->out << ", delooped: " << st.delooped << " / " << st.badin;
 		*ctx->out << ", big conflicts: " << st.woq_did_work << " / " << st.woq_calls;
 		*ctx->out << ", avgpow2 = " << ((unsigned long) (-st.pow2 / STATS * 100.0)) / 100.0 << '\n' << std::flush;
+		if (CONFLICT_STATS) print_conflict_stats (*ctx->out);
 		st.statscount = 0;
 		st.good = 0;
 		st.loop_free = 0;
@@ -3669,6 +3775,8 @@ int search_state::wac_a_mole (
 		}
 
 // RepairNow=1: repair medium conflicts as soon as the last step created one, not at the next periodic check
+
+		if (CONFLICT_STATS) conflict_stats_step (cstats_step = settle - count + 1);
 
 		if (REPAIR_NOW && medium_conflicts (small_powers)) {
 			work_on_queue ();
@@ -3779,6 +3887,9 @@ int search_state::wac_a_mole (
 
 		adjusted_score1 = score1.get_score () + semis_changed;
 		if (CONFLICT_WEIGHT) adjusted_score1 += CONFLICT_WEIGHT * medium_conflicts (small_powers);
+		uint64_t cs_base_dirty[(MAX_PRIME_DATABASE_SIZE+63)/64];
+		int	cs_trials = 0, cs_any_clean = 0;
+		if (CONFLICT_STATS) { medium_sync (small_powers); memcpy (cs_base_dirty, medium_track.dirty, sizeof (cs_base_dirty)); }
 		for (pass = 0; ; pass++) {
 			ID	p;
 			int	old_power, more_power, new_power, use_it;
@@ -3841,12 +3952,21 @@ int search_state::wac_a_mole (
 			semis_changed = work_on_semis (trial_small_powers, &trial_net_powers, semis_locked_list);
 			score2.score_it (&trial_net_powers);
 			adjusted_score2 = score2.get_score () + semis_changed;
-			if (CONFLICT_WEIGHT) {	// The trial's powers: p changed, and the semis work_on_semis changed
+			int	cs_new = 0;
+			if (CONFLICT_WEIGHT || CONFLICT_STATS) {	// The trial's powers: p changed, and the semis work_on_semis changed
 				unsigned char trial_powers[NUM_SMALL_PRIMES];
 				memcpy (trial_powers, small_powers, WAC_A_MOLE_LIMIT);
 				memcpy (trial_powers+WAC_A_MOLE_LIMIT, trial_small_powers+WAC_A_MOLE_LIMIT, NUM_SEMI_SMALL_PRIMES);
 				trial_powers[p] = (unsigned char) new_power;
-				adjusted_score2 += CONFLICT_WEIGHT * medium_conflicts (trial_powers);
+				int	conflicts = medium_conflicts (trial_powers);
+				if (CONFLICT_WEIGHT) adjusted_score2 += CONFLICT_WEIGHT * conflicts;
+				if (CONFLICT_STATS) {
+					for (int w = 0; w < (MAX_PRIME_DATABASE_SIZE+63)/64; w++)
+						cs_new += (int) __popcnt64 (medium_track.dirty[w] & ~cs_base_dirty[w]);
+					cstats.trials++;
+					cstats.trials_clean += cs_new == 0;
+					if (cs_trials++ == 0) cstats.trial_steps++;
+				}
 			}
 			if (MUST_FIX_SELF) {
 				if (trial_net_powers.get (p) != 0) adjusted_score2 += 177;
@@ -3870,6 +3990,15 @@ int search_state::wac_a_mole (
 			// Use this change on the last pass unless it is horribly worse
 			else {
 				if (adjusted_score2 - adjusted_score1 <= MAX_WORSE_SCORE) use_it = TRUE;
+			}
+			if (CONFLICT_STATS) {
+				if (use_it) {
+					cstats.accepted++;
+					cstats.accepted_clean += cs_new == 0;
+					cstats.new_conflicts += cs_new;
+					if (cs_new && cs_any_clean) cstats.accepted_conflict_clean_tried++;
+				}
+				if (cs_new == 0 && !cs_any_clean) { cs_any_clean = 1; cstats.steps_any_clean++; }
 			}
 			if (use_it) {
 //GW - we should do another trial power going in the opposite direction (to save memcpys)
@@ -4024,7 +4153,8 @@ int __cdecl main (int argc, char *argv[])
 	MEDIUM_COUNTS_CHECK = IniGetInt (INI_FILE, "MediumCountsCheck", 0);
 	CONFLICT_WEIGHT = IniGetInt (INI_FILE, "ConflictWeight", 0);
 	REPAIR_NOW = IniGetInt (INI_FILE, "RepairNow", 0);
-	if (CONFLICT_WEIGHT || REPAIR_NOW) MEDIUM_COUNTS = 1;
+	CONFLICT_STATS = IniGetInt (INI_FILE, "ConflictStats", 0);
+	if (CONFLICT_WEIGHT || REPAIR_NOW || CONFLICT_STATS) MEDIUM_COUNTS = 1;
 	CONTINUE_AFTER_BALANCE = IniGetInt (INI_FILE, "ContinueAfterBalance", 0);
 	SEMI_SETTLE_COUNT = IniGetInt (INI_FILE, "SemiSettleCount", SEMI_SETTLE_COUNT);
 	SETTLE_COUNT = IniGetInt (INI_FILE, "SettleCount", SETTLE_COUNT);
@@ -4099,6 +4229,7 @@ int __cdecl main (int argc, char *argv[])
 	BEST_FIRST = IniGetInt (INI_FILE, "BestFirst", 0);
 	{ char buf4[20]; IniGetString (INI_FILE, "BestFirstFraction", buf4, sizeof (buf4), "1.0"); BEST_FIRST_FRACTION = (float) atof (buf4); }
 	THREADS = IniGetInt (INI_FILE, "Threads", 1);
+	if (CONFLICT_STATS && THREADS != 1) { std::cout << "ConflictStats needs Threads=1\n"; return (1); }
 	if (THREADS < 1) THREADS = 1;
 	SPLIT_DEPTH = IniGetInt (INI_FILE, "SplitDepth", SPLIT_DEPTH);
 	if (SPLIT_DEPTH > SEARCH_DEPTH - 1) SPLIT_DEPTH = SEARCH_DEPTH - 1;
@@ -5123,6 +5254,7 @@ void commit_stats (
 		if (SEARCH_LOOPS && st.badin > 0) out << ", delooped: " << st.delooped << " / " << st.badin;
 		out << ", big conflicts: " << st.woq_did_work << " / " << st.woq_calls;
 		out << ", avgpow2 = " << ((unsigned long) (-st.pow2 / st.statscount * 100.0)) / 100.0 << '\n' << std::flush;
+		if (CONFLICT_STATS) print_conflict_stats (out);
 		st.statscount = st.good = st.loop_free = st.badin = st.delooped = st.woq_calls = st.woq_did_work = 0;
 		st.pow2 = 0.0;
 	}
