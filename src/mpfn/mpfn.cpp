@@ -151,6 +151,7 @@
 #include "xmmintrin.h"
 #include "smmintrin.h"
 #include "immintrin.h"
+#include "chainbuild.h"
 #if defined (__linux__) || defined (__APPLE__)
 #include <x86intrin.h>
 #define _rotr64(a,b)		__rorq(a,b)
@@ -263,6 +264,12 @@ int	CONFLICT_STATS = 0;
 // HistogramFile=<file> (needs MediumCounts=1): append, after each 2^k, how often each medium prime was generated, how
 // often each small prime held each power, and the powers wac-a-mole tried for each wac-a-mole prime (sampled; cheap).
 char	HISTOGRAM_FILE[260] = {0};
+// BuildChains=1: build the sigma chains database in memory from the raw chains (the file "chains", a copy of
+// data/chains) with the massage and massage1 steps, instead of reading chainsNNN.db.  BuildChains=2: also rebuild it
+// before searching each 2^k, keeping only that power of two's chain, so a prime met in only one of the chains left
+// (counting 2^k's) is a big prime that can never conflict rather than a medium prime
+int	BUILD_CHAINS = 0;
+static std::string raw_chains;			// The raw chains, read once
 static thread_local bool medium_counts_valid = false;	// Cleared when medium_powers_above_one is reset or changed outside work_on_queue
 static inline void invalidate_medium_counts () { medium_counts_valid = false; }
 // ContinueAfterBalance=N: after wac-a-mole balances the middle primes without making an MPFN, kick k random wac-a-mole
@@ -720,13 +727,14 @@ int	NUM_KNOWN_MPFNS = 0;
 // Procedure declarations
 //
 
-void readSigmaChainsDatabase ();
+void readSigmaChainsDatabase (int power_of_two = 0);
+void reloadDatabasesForPowerOfTwo (int power_of_two);
 int readHeuristicsFile (const char *);
 void readMpfnDatabase ();
 void verifyMpfnDatabase ();
 void refindMpfnDatabase ();
 void chartMpfnDatabase ();
-void readSubstitutionDatabase ();
+void readSubstitutionDatabase (bool quiet = false);
 void searchForMpfn (int);
 class search_state;
 struct search_unit;
@@ -1352,6 +1360,8 @@ public:
 		  return (get_hash_value (atoi (p))); }
 	// Return the number of IDs in the database
 	ID get_num_ids () { return (NextID - 1); }
+	// Forget every sigma chain and every prime but the small ones (whose IDs stay the same)
+	void reset_to_small_primes ();
 	// Add a sigma chain to list of sigma chains that generate a prime
 	//void add_gen_sc (ID p, sigma_chain *sc);
 	// Get number of generating sigma chains
@@ -1392,6 +1402,8 @@ public:
 	ID add (char *prime);
 	// If the prime is in the database return TRUE
 	int is_in_database (char *prime);
+	// Forget every prime
+	void reset ();
 	// Return the prime number (as a string) associated with this ID.
 	char *get_prime_string (ID p) { return (Array[p]->prime); }
 	ID get_hash_value (int p) { return (((p - 1) >> 1) & 8191); }
@@ -1465,6 +1477,8 @@ public:
 	void add (sigma_chain *sc);
 	// Finished adding sigma chains.  Construct a map for doing quick lookups of the sigma chains.
 	void adding_complete ();
+	// Delete every sigma chain
+	void reset ();
 	// Find a sigma chain
 	sigma_chain *get_sigma_chain (int p, int pow) { return (prime_database.get_sigma_chain (p, pow)); }
 	sigma_chain *semi_carefully_get_sigma_chain (int p, int pow)
@@ -1719,6 +1733,13 @@ static ID *ListBuffer = NULL;
 static int ListBufferSize = 0;
 static ID *BigListBuffer = NULL;
 static int BigListBufferSize = 0;
+static std::vector<void *> list_blocks;		// Every block allocated for the lists, freed by free_list_buffers
+static void free_list_buffers () {
+	for (void *b : list_blocks) free (b);
+	list_blocks.clear ();
+	ListBuffer = BigListBuffer = NULL;
+	ListBufferSize = BigListBufferSize = 0;
+}
 
 //
 // Utility Routines
@@ -2097,10 +2118,12 @@ sigma_chain::sigma_chain (
 	if (ListBufferSize < 100) {
 		ListBuffer = (ID *) malloc (LIST_SIZE * sizeof (ID));
 		ListBufferSize = LIST_SIZE;
+		list_blocks.push_back (ListBuffer);
 	}
 	if (BigListBufferSize < 100) {
 		BigListBuffer = (ID *) malloc (BIG_LIST_SIZE * sizeof (ID));
 		BigListBufferSize = BIG_LIST_SIZE;
+		list_blocks.push_back (BigListBuffer);
 	}
 	NumMedium = 0;
 	MediumPrimeList = ListBuffer;
@@ -2159,6 +2182,46 @@ void sigma_chain_database::adding_complete ()
 	for (int i = 0; i < NextID; i++) {
 		prime_database.set_sigma_chain (Array[i]->get_prime (), Array[i]->get_power (), Array[i]);
 	}
+}
+
+// Delete every sigma chain (call prime_database.reset_to_small_primes afterwards)
+void sigma_chain_database::reset ()
+{
+	for (int i = 0; i < NextID; i++) delete Array[i];
+	NextID = 0;
+}
+
+// Forget every sigma chain and every prime but the small ones.  The small primes keep their IDs: they were added first,
+// in ID order, so relinking them in ID order rebuilds the same hash chains.
+void prime_database::reset_to_small_primes ()
+{
+	for (ID id = 0; id < NextID; id++) {
+		if (Array[id]->Array != NULL) {
+			// The power-0 chain is set_sigma_chain's own, except for primes 3..(small) whose power-0 chains are in the
+			// sigma chain database (readSigmaChainsDatabase adds them), deleted with it
+			if (id == 0 || id >= NUM_SMALL_PRIMES) delete Array[id]->Array[0];
+			free (Array[id]->Array);
+		}
+		sigma_chain_rows[id] = NULL;
+		if (id >= NUM_SMALL_PRIMES) free (Array[id]);
+		else Array[id]->Array = NULL, Array[id]->num_sigma_chains = 0;
+	}
+	NextID = NUM_SMALL_PRIMES;
+	memset (Map, 0xFF, 8192 * sizeof (ID));
+	for (ID id = 0; id < NUM_SMALL_PRIMES; id++) {
+		ID	*p;
+		for (p = &Map[get_hash_value (Array[id]->prime)]; *p != 0xFFFF; p = &Array[*p]->next);
+		*p = id;
+		Array[id]->next = 0xFFFF;
+	}
+}
+
+// Forget every big prime
+void big_prime_database::reset ()
+{
+	for (ID id = 1; id < NextID; id++) free (Array[id]);
+	NextID = 1;
+	memset (Map, 0xFF, 8192 * sizeof (ID));
 }
 
 
@@ -2405,9 +2468,12 @@ static void print_conflict_stats (std::ostream &out)
 // most are empty, and finding that out through the sigma chain objects costs scattered cache misses.
 static ID **small_medium_lists;
 static int small_medium_base[NUM_SMALL_PRIMES];
+static ID *small_medium_pool = NULL;
 static void build_small_medium_table ()
 {
 	int	p, pow, len, total = 0;
+	free (small_medium_lists);
+	free (small_medium_pool);
 	for (p = SEARCH_DEPTH+1; p < NUM_SMALL_PRIMES; p++) {
 		small_medium_base[p] = total;
 		total += prime_database.get_sigma_chain_count (p) + 1 + 16;	// The row's length (set_sigma_chain pads it by 16)
@@ -2426,7 +2492,7 @@ static void build_small_medium_table ()
 			pool_size += m - sc->get_medium_list () + 1;
 		}
 	}
-	ID *pool = (ID *) malloc ((pool_size + 1) * sizeof (ID));
+	ID *pool = small_medium_pool = (ID *) malloc ((pool_size + 1) * sizeof (ID));
 	for (p = SEARCH_DEPTH+1; p < NUM_SMALL_PRIMES; p++) {
 		if (sigma_chain_rows[p] == NULL) continue;
 		len = prime_database.get_sigma_chain_count (p) + 1 + 16;
@@ -4259,6 +4325,7 @@ int __cdecl main (int argc, char *argv[])
 	REPAIR_NOW = IniGetInt (INI_FILE, "RepairNow", 0);
 	CONFLICT_STATS = IniGetInt (INI_FILE, "ConflictStats", 0);
 	IniGetString (INI_FILE, "HistogramFile", HISTOGRAM_FILE, sizeof (HISTOGRAM_FILE), "");
+	BUILD_CHAINS = IniGetInt (INI_FILE, "BuildChains", 0);
 	if (HISTOGRAM_FILE[0] && !MEDIUM_COUNTS) { std::cout << "HistogramFile needs MediumCounts=1\n"; return (1); }
 	if (CONFLICT_WEIGHT || REPAIR_NOW || CONFLICT_STATS) MEDIUM_COUNTS = 1;
 	CONTINUE_AFTER_BALANCE = IniGetInt (INI_FILE, "ContinueAfterBalance", 0);
@@ -4478,19 +4545,24 @@ int __cdecl main (int argc, char *argv[])
 			std::cout << "Searching for MPFNs from effective 2^" << pow2 << " to 2^" << pow2end << ".\n" << std::flush;
 		else
 			std::cout << "Searching for MPFNs from 2^" << pow2 << " to 2^" << pow2end << ".\n" << std::flush;
+		// The effective power of each 2^k (0 = no chain), from the full database before BuildChains=2 replaces it
+		std::vector<int> effective_powers;
+		for (int k = 0; k <= prime_database.get_sigma_chain_count (0); k++) {
+			sigma_chain *sc = k ? prime_database.carefully_get_sigma_chain (0, k) : NULL;
+			effective_powers.push_back (sc ? - sc->get_small_powers()->get2() : 0);
+		}
 		for (i = pow2, misses = 0; ; i++) {
 			if (effective) {
-				sigma_chain *sc;
 				int	effpow;
-				sc = sigma_chain_database.carefully_get_sigma_chain (0, i);
 				// Skip a power of 2 with no chain (2^486 is the first); stop only after a long run of them (past the database's end)
-				if (sc == NULL) { if (++misses >= 100) break; continue; }
+				effpow = i < (int) effective_powers.size () ? effective_powers[i] : 0;
+				if (effpow == 0) { if (++misses >= 100) break; continue; }
 				misses = 0;
-				effpow = - sc->get_small_powers()->get2();
 				if (effpow < pow2 || effpow > pow2end) continue;
 			} else {
 				if (i > pow2end) break;
 			}
+			if (BUILD_CHAINS == 2) reloadDatabasesForPowerOfTwo (i);
 			std::cout << "Searching for MPFNs of 2^" << i << '\n';
 
 // Do the simple case where we are not iterating through many hyperpower values
@@ -4499,10 +4571,7 @@ int __cdecl main (int argc, char *argv[])
 				search_stats before = main_context.stats;
 				searchForMpfn (i);
 				printSearchSummary ("2^" + std::to_string (i), before, main_context.stats);
-				if (HISTOGRAM_FILE[0]) {
-					sigma_chain *sc2 = sigma_chain_database.carefully_get_sigma_chain (0, i);
-					hist_write (i, sc2 ? - sc2->get_small_powers()->get2() : 0);
-				}
+				if (HISTOGRAM_FILE[0]) hist_write (i, i < (int) effective_powers.size () ? effective_powers[i] : 0);
 				continue;
 			}
 
@@ -4603,6 +4672,28 @@ int readHeuristicsFile (
 	return (TRUE);
 }
 
+// BuildChains=2: rebuild the sigma chains database keeping only 2^power_of_two's chain, and everything made from it
+void reloadDatabasesForPowerOfTwo (
+	int	power_of_two)
+{
+	for (int i = 0; i < SUBST_HASH_SIZE; i++) {
+		while (subst_hash[i] != NULL) {
+			SPTR next = subst_hash[i]->next;
+			free (subst_hash[i]);
+			subst_hash[i] = next;
+		}
+	}
+	sigma_chain_database.reset ();
+	prime_database.reset_to_small_primes ();
+	big_prime_database.reset ();
+	free_list_buffers ();
+	memset (num_mediums, 0, sizeof (num_mediums));
+	invalidate_medium_counts ();
+	readSigmaChainsDatabase (power_of_two);
+	build_small_medium_table ();
+	if (SUBST_MIN <= SUBST_MAX) readSubstitutionDatabase (true);
+}
+
 // readSigmaChainsDatabase
 //
 // Read the text database that contains the list of sigma chains.
@@ -4610,11 +4701,18 @@ int readHeuristicsFile (
 //	Sigma(2,22) = 2^5.3^3.11.19.47
 //	Big factors: 151.197.178481
 
-void readSigmaChainsDatabase ()
+void readSigmaChainsDatabase (
+	int	power_of_two)			// BuildChains: keep only this power of two's chain (0 = all)
 {
 	ID	id;
 	std::string contents;
-	if (!text_reader::read_file ("chains" STRINGIFY(NUM_SMALL_PRIMES) ".db", contents)) {
+	if (BUILD_CHAINS) {
+		if (raw_chains.empty ()) {
+			if (!text_reader::read_file ("chains", raw_chains)) { std::cout << "\nCannot open chains\n"; exit (1); }
+			raw_chains.erase (std::remove (raw_chains.begin (), raw_chains.end (), '\r'), raw_chains.end ());
+		}
+		contents = chainbuild::build_database (raw_chains, power_of_two);
+	} else if (!text_reader::read_file ("chains" STRINGIFY(NUM_SMALL_PRIMES) ".db", contents)) {
 		std::cout << "\nCannot open " "chains" STRINGIFY(NUM_SMALL_PRIMES) ".db" "\n"; exit (1);
 	}
 	text_reader f (contents.data (), contents.size ());
@@ -4756,7 +4854,8 @@ void readSigmaChainsDatabase ()
 //	equal: 43.2 79.2 631.1
 //	diff: -3,2,-1,2,-1
 
-void readSubstitutionDatabase ()
+void readSubstitutionDatabase (
+	bool	quiet)			// Do not print the count (a BuildChains=2 reload)
 {
 	int	num_substs = 0;
 	std::string contents;
@@ -4770,7 +4869,7 @@ void readSubstitutionDatabase ()
 
 // Loop until entire database is processed
 
-	std::cout << "Processing the substitution database" << std::flush;
+	if (!quiet) std::cout << "Processing the substitution database" << std::flush;
 	for ( ; ; ) {
 		char	line[2048];
 		char	prime[80];
@@ -4857,7 +4956,7 @@ void readSubstitutionDatabase ()
 		num_substs++;
 
 	}
-	std::cout << ", " << num_substs << " substitutions.\n";
+	if (!quiet) std::cout << ", " << num_substs << " substitutions.\n";
 }
 
 // readMpfnDatabase

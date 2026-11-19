@@ -61,7 +61,7 @@ HIGH_INI = ("LastName=Woltman\nStrategy=4\nZPrune1=66\nZPrune2=43\nZPrune3=28\nZ
             "ZPrune7=5\nZPrune8=0.5\nSettleCount=3000\n"
             "ConflictCheckCount=20\nMinSubst=6\nMaxSubst=11\nOnlyPow3=107\nStats=50\n" + SEED)
 # data/mpfn.srt is data/mpfn.db sorted by tools/sort_mpfn.py
-MPFN_DATA = ["chains168.db", "subst.db", "mpfn.srt", "heuristics.txt"]
+MPFN_DATA = ["chains168.db", "chains", "subst.db", "mpfn.srt", "heuristics.txt"]   # chains: the raw chains, for BuildChains=1
 
 # name -> list of steps; each step runs a program and checks one output.
 CASES = {

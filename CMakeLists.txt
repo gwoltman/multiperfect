@@ -21,8 +21,8 @@ else()
 endif()
 
 # inifiles.c is #included by mpfn.cpp rather than compiled separately.
-add_executable(mpfn src/mpfn/mpfn.cpp)
-target_include_directories(mpfn PRIVATE src/mpfn)
+add_executable(mpfn src/mpfn/mpfn.cpp src/chainbuild/chainbuild.cpp)
+target_include_directories(mpfn PRIVATE src/mpfn src/chainbuild)
 target_compile_options(mpfn PRIVATE ${MPFN_FLAGS})
 target_compile_definitions(mpfn PRIVATE ${MPFN_DEFS})
 # Link-time optimization (/GL /LTCG, -flto): about 1.2x faster search with MSVC
@@ -33,8 +33,8 @@ if(MPFN_IPO)
 endif()
 
 # Sigma chain database builder: chains -> massage -> chains.tmp -> massage1 -> chainsNNN.db
-add_executable(massage src/chainbuild/massage.cpp)
-add_executable(massage1 src/chainbuild/massage1.cpp)
+add_executable(massage src/chainbuild/massage.cpp src/chainbuild/chainbuild.cpp)
+add_executable(massage1 src/chainbuild/massage1.cpp src/chainbuild/chainbuild.cpp)
 foreach(t massage massage1)
   target_compile_options(${t} PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/O2 /EHsc,-O2>)
   target_compile_definitions(${t} PRIVATE ${MPFN_DEFS})

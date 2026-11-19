@@ -139,6 +139,16 @@ medium primes out of balance to each first-better-of trial's score (and costs ab
 time), and `RepairNow=1` repairs a medium conflict right after the step that created it
 rather than at the next `ConflictCheckCount` check.
 
+`BuildChains=1` builds the sigma chains database in memory at startup from the raw chains
+(copy `data/chains` next to mpfn as `chains`), running the massage and massage1 steps
+(src/chainbuild/chainbuild.cpp, shared with the two programs), instead of reading
+chains168.db; the result is the same database (every golden case is bit-exact).
+`BuildChains=2` also rebuilds it before each 2^k with only that power of two's chain, as
+`massage k` does. A prime met in only one of the remaining chains is then a big prime that
+can never conflict: about 2230 medium primes instead of 2958, 34% fewer medium-list
+entries. The rebuild takes about a second; 2^60..2^70 finds the same MPFNs with the same
+statistics, and 2^290 runs at the same speed.
+
 `HistogramFile=<file>` appends, after each 2^k, a block starting `2^k effective E samples S`
 (S = medium-prime checks sampled, one in four), then `M p n1 n2` for each medium prime p
 generated at least once in n1 samples (at least twice in n2), `H p c0 c1 ...` the number of
