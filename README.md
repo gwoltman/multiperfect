@@ -126,11 +126,12 @@ share of leaf time spent in the medium-prime conflict checks (work_on_queue).
 the band between c and the last ZPrune value, e.g. `ZPrune6=80` with `ZPruneLeafMin=60` searches the 60-80% shell
 that searches of the most likely leaves skipped (`zsq_stats.py --zprune ... --leaf-min 60` gives its share).
 
-`MediumCounts=1` keeps the medium-prime counts of the conflict checks between calls and
-updates them from the sigma chains whose power changed, visiting only the medium primes out of
-balance, instead of rebuilding them on every check. The results are identical (every golden
-case reproduces bit-exactly; `tests/golden.py --set MediumCounts=1` checks it), the checks
-take about half the time (14% of leaf time to 7% at 2^290), and a search uses 4-5% less CPU.
+`MediumCounts=1` (the default) keeps the medium-prime counts of the conflict checks between
+calls and updates them from the sigma chains whose power changed, visiting only the medium
+primes out of balance; `MediumCounts=0` rebuilds them on every check, as earlier builds did.
+The results are identical (every golden case reproduces bit-exactly either way;
+`tests/golden.py --set MediumCounts=0` checks it), the checks take about half the time (14% of
+leaf time to 7% at 2^290), and a search uses 4-5% less CPU.
 `MediumCountsCheck=1` compares the counts with a full rebuild on every check (debugging).
 Two experiments build on it, neither of which changed how many known MPFNs `-r` re-finds
 (8 seeds, within noise at every 2^k band): `ConflictWeight=w` adds w times the number of

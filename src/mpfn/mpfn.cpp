@@ -248,9 +248,9 @@ float	ZPRUNE_R2[MAX_SEARCH_DEPTH+1];
 float	ZPRUNE_LEAF_MIN = 0.0f;
 float	ZPRUNE_LEAF_MIN_R2 = 0.0f;
 int	PRUNE_STATS = FALSE;
-// MediumCounts=1: keep work_on_queue's medium-prime counts between calls and update them from the sigma chains that changed,
-// instead of rebuilding them on every call (same results).  MediumCountsCheck=1 compares them with a full rebuild each call.
-int	MEDIUM_COUNTS = 0;
+// MediumCounts=1 (default): keep work_on_queue's medium-prime counts between calls and update them from the sigma chains that changed,
+// instead of rebuilding them on every call (same results; MediumCounts=0 rebuilds).  MediumCountsCheck=1 compares them with a full rebuild each call.
+int	MEDIUM_COUNTS = 1;
 int	MEDIUM_COUNTS_CHECK = 0;
 // ConflictWeight=w (needs MediumCounts=1): first-better-of trials add w times the number of medium primes out of balance
 // (generated a different number of times than their power: a conflict the next medium check will have to repair)
@@ -4020,7 +4020,7 @@ int __cdecl main (int argc, char *argv[])
 		}
 	}
 	PRUNE_STATS = IniGetInt (INI_FILE, "PruneStats", 0);
-	MEDIUM_COUNTS = IniGetInt (INI_FILE, "MediumCounts", 0);
+	MEDIUM_COUNTS = IniGetInt (INI_FILE, "MediumCounts", 1);
 	MEDIUM_COUNTS_CHECK = IniGetInt (INI_FILE, "MediumCountsCheck", 0);
 	CONFLICT_WEIGHT = IniGetInt (INI_FILE, "ConflictWeight", 0);
 	REPAIR_NOW = IniGetInt (INI_FILE, "RepairNow", 0);
