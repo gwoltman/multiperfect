@@ -2291,6 +2291,9 @@ struct conflict_statistics {
 	long long runs = 0, runs_balanced = 0;	// wac-a-mole runs, and those that balanced the middle primes
 	long long runs_failed_open = 0;		// Failed runs that ended with a medium out of balance or a failed repair
 	long long by_medium[MAX_PRIME_DATABASE_SIZE] = {0};	// Conflicts born per medium
+	long long samples = 0;			// Steps sampled for occupancy (one in 16)
+	long long gen1[MAX_PRIME_DATABASE_SIZE] = {0};	// ... in which the medium was generated at least once
+	long long gen2[MAX_PRIME_DATABASE_SIZE] = {0};	// ... at least twice
 };
 static conflict_statistics cstats;
 static std::vector<ID> cstats_pending;		// Mediums out of balance being followed
@@ -2322,6 +2325,14 @@ static void print_conflict_stats (std::ostream &out)
 	std::sort (top.rbegin (), top.rend ());
 	out << "  most conflicted:";
 	for (size_t i = 0; i < top.size () && i < 12; i++) out << ' ' << prime_database.get_prime_string ((ID) top[i].second) << '(' << pct (top[i].first, c.born) << ')';
+	out << '\n';
+	// Occupancy: share of sampled steps each medium was generated at least once, and twice or more
+	std::vector<std::pair<long long, int>> occ;
+	for (int i = 0; i < MAX_PRIME_DATABASE_SIZE; i++) if (c.gen1[i]) occ.push_back ({c.gen1[i], i});
+	std::sort (occ.rbegin (), occ.rend ());
+	out << "  generated (% of steps, x1+ / x2+), " << occ.size () << " mediums:";
+	for (size_t i = 0; i < occ.size () && i < 60; i++)
+		out << ' ' << prime_database.get_prime_string ((ID) occ[i].second) << ':' << pct (occ[i].first, c.samples) << '/' << pct (c.gen2[occ[i].second], c.samples);
 	out << '\n' << std::flush;
 }
 
@@ -2644,6 +2655,14 @@ void search_state::conflict_stats_step (
 		}
 	}
 	cstats_after_check = false;
+	if ((step & 15) == 0) {
+		cstats.samples++;
+		for (int i = NUM_SMALL_PRIMES; i < MAX_PRIME_DATABASE_SIZE; i++) {
+			int	n = T.count[i];
+			cstats.gen1[i] += n >= 1;
+			cstats.gen2[i] += n >= 2;
+		}
+	}
 }
 
 // work_on_queue with the medium counts kept between calls (MediumCounts=1).  Makes the same changes as work_on_queue.
