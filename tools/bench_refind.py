@@ -10,7 +10,7 @@ Usage:
   bench_refind.py [--seeds N] [--set Key=Value ...] [--ini FILE] [--bin DIR]
 
 The ini defaults to configs/mpfn.ini; --set adds or overrides settings, for
-example  --set DefaultPrune=6.0 --set Strategy=2.
+example  --set ZPrune6=80 --set Strategy=2.
 """
 
 import argparse

@@ -238,12 +238,9 @@ int	SEARCH_DEPTH = 8;		// Number of small primes after 2 searched exhaustively (
 #define SUBST_HASH_SIZE			32768
 //#define NET_POWER_STATS					// Output stats on min/max net powers
 
-float	HSEARCH_LO[MAX_SEARCH_DEPTH];
-float	HSEARCH_HI[MAX_SEARCH_DEPTH];
-// Sum-of-z^2 pruning (ZPrune1..ZPruneN, percentages).  When any is set it replaces the per-prime PruneN test: a node at
-// depth d is kept when the sum over the search primes p <= d of z^2 is at most ZPRUNE_R2[d], the chi-square quantile with
-// d degrees of freedom for that coverage (the known MPFNs' sums follow it closely; tools/zsq_stats.py).
-int	ZPRUNING = FALSE;
+// Sum-of-z^2 pruning (ZPrune1..ZPruneN, percentages; levels left out use 99.9): a node at depth d is kept when the sum
+// over the search primes p <= d of z^2 is at most ZPRUNE_R2[d], the chi-square quantile with d degrees of freedom for
+// that coverage (the known MPFNs' sums follow it closely; tools/zsq_stats.py).
 float	ZPRUNE_COVERAGE[MAX_SEARCH_DEPTH+1];
 float	ZPRUNE_R2[MAX_SEARCH_DEPTH+1];
 // ZPruneLeafMin=c: at the last search depth also drop leaves with sum z^2 at or below the chi-square quantile for c, so
@@ -304,7 +301,7 @@ int	HYPERPOWER_TRIGGER_VAL = 0;
 int	HYPER_SCORING_THRESHOLD = 1;
 int	MAX_WORSE_SCORE = 4;
 int	ONLY_POW3 = 0;
-float	HEURISTIC_WINDOW = 2.0f;	// Extra std deviations beyond PruneN when choosing which powers of the next search prime to try.
+float	HEURISTIC_WINDOW = 2.0f;	// Extra std deviations beyond sqrt(ZPRUNE_R2) when choosing which powers of the next search prime to try.
 				// They are tried before their sigma chain is added, so the chain can move a power into or out of range.
 int	BEST_FIRST = 0;			// Collect each 2^k's leaves, rank them, and run wac-a-mole on the most promising first
 float	BEST_FIRST_FRACTION = 1.0f;	// ... running only this fraction of them (the best ranked)
@@ -477,8 +474,7 @@ int	SEARCHING = FALSE;
 // Prime 41:  Formula is Power41 = .0111 * Power2	(stdev	0.040, 0.031, 0.024, 0.019)
 // Prime 43:  Formula is Power43 = .0111 * Power2	(stdev	0.109, 0.076, 0.055, 0.039)
 
-// Our pruning algorithm is to search powers = pow2 * (average +/- prune_multiplier * stdev)
-// where the prune_multiplier generally decreases as the search gets deeper
+// Pruning measures each search prime's power as z = (power / pow2 - average) / stdev and sums z^2 (see test_heuristics)
 
 #define MIN_STPOW2	5
 #define MAX_STPOW2	125
@@ -2667,36 +2663,21 @@ bool search_state::test_heuristics (
 		if (!HEURISTICS_BEFORE_PREP && !prepped_for_search) return (TRUE);
 	}
 
-// We accept for testing powers between pow2 * (average +/- prune_multiplier * stdev)
-// The prune multiplier usually decreases as we get closer to the desired search depth.
+// Keep the node when the sum of z^2 over the search primes so far is within the chi-square cutoff for this depth
 
 	pow2 = -net_powers[search_depth].get2();			// Number of 2's we need to generate
 	ctx->stats.tested[search_depth]++;
 
-	if (ZPRUNING) {
-		float	sum = 0.0f;
-		if (pow2 <= 0) return (FALSE);
-		for (p = 1; p <= search_depth; p++) {
-			float	avg, stdev, z;
-			heuristic_stats (search_depth, p, pow2, &avg, &stdev);
-			z = ((float) -net_powers[search_depth].getPower(p) / (float) pow2 - avg) / stdev;
-			sum += z * z;
-			if (sum > ZPRUNE_R2[search_depth]) return (FALSE);
-		}
-		if (search_depth == SEARCH_DEPTH && sum <= ZPRUNE_LEAF_MIN_R2) return (FALSE);
-		ctx->stats.kept[search_depth]++;
-		return (TRUE);
-	}
-
+	float	sum = 0.0f;
+	if (pow2 <= 0) return (FALSE);
 	for (p = 1; p <= search_depth; p++) {
-		float	power, avg, stdev, stdev_lo, stdev_hi;
-
-		power = (float) -net_powers[search_depth].getPower(p);	// Number of p's we need to generate
+		float	avg, stdev, z;
 		heuristic_stats (search_depth, p, pow2, &avg, &stdev);
-		stdev_lo = HSEARCH_LO[search_depth-1] * stdev;		// Prune_multiplier_low * std deviation
-		stdev_hi = HSEARCH_HI[search_depth-1] * stdev;		// Prune_multiplier_hi * std deviation
-		if (power < (float) pow2 * (avg - stdev_lo) || power > (float) pow2 * (avg + stdev_hi)) return (FALSE);
+		z = ((float) -net_powers[search_depth].getPower(p) / (float) pow2 - avg) / stdev;
+		sum += z * z;
+		if (sum > ZPRUNE_R2[search_depth]) return (FALSE);
 	}
+	if (search_depth == SEARCH_DEPTH && sum <= ZPRUNE_LEAF_MIN_R2) return (FALSE);
 	ctx->stats.kept[search_depth]++;
 	return (TRUE);
 }
@@ -2712,7 +2693,7 @@ int search_state::min_heuristic_power ()
 
 	p = search_depth;
 	heuristic_stats (search_depth, p, pow2, &avg, &stdev);
-	stdev_lo = ((ZPRUNING ? sqrtf (ZPRUNE_R2[search_depth]) : HSEARCH_LO[search_depth-1]) + HEURISTIC_WINDOW) * stdev;	// (Prune_multiplier_low + window margin) * std deviation
+	stdev_lo = (sqrtf (ZPRUNE_R2[search_depth]) + HEURISTIC_WINDOW) * stdev;	// (Largest |z| the cutoff allows + window margin) * std deviation
 	// Mininum power is fewest number of p's we expect to generate plus the number of p's we already have
 	min_power = (int) ((float) pow2 * (avg - stdev_lo)) + net_powers[search_depth-1].getPower(p);
 	if (min_power < 0) min_power = 0;
@@ -2730,7 +2711,7 @@ int search_state::max_heuristic_power () {
 
 	p = search_depth;
 	heuristic_stats (search_depth, p, pow2, &avg, &stdev);
-	stdev_hi = ((ZPRUNING ? sqrtf (ZPRUNE_R2[search_depth]) : HSEARCH_HI[search_depth-1]) + HEURISTIC_WINDOW) * stdev;	// (Prune_multiplier_hi + window margin) * std deviation
+	stdev_hi = (sqrtf (ZPRUNE_R2[search_depth]) + HEURISTIC_WINDOW) * stdev;	// (Largest |z| the cutoff allows + window margin) * std deviation
 	// Maxinum power is maximum number of p's we expect to generate minus the number of p's we already have
 	max_power = (int) ((float) pow2 * (avg + stdev_hi)) - net_powers[search_depth-1].getPower(p);
 	return (max_power);
@@ -2743,24 +2724,26 @@ void search_state::output_prune_reason ()
 	int	pow2;
 	ID	p;
 
-// We accept for testing powers between pow2 * (average +/- prune_multiplier * stdev)
-// The prune multiplier usually decreases as we get closer to the desired search depth.
-
 	pow2 = -net_powers[search_depth].get2();			// Number of 2's we need to generate
+	if (pow2 <= 0) {
+		*ctx->out << "Power2 to generate is " << pow2 << '\n';
+		return;
+	}
 
+	float	sum = 0.0f;
 	for (p = 1; p <= search_depth; p++) {
-		float	power, avg, stdev, stdev_lo, stdev_hi;
+		float	power, avg, stdev, z;
 
 		power = (float) -net_powers[search_depth].getPower(p);	// Number of p's we need to generate
 		heuristic_stats (search_depth, p, pow2, &avg, &stdev);
-		stdev_lo = HSEARCH_LO[search_depth-1] * stdev;		// Prune_multiplier_low * std deviation
-		stdev_hi = HSEARCH_HI[search_depth-1] * stdev;		// Prune_multiplier_hi * std deviation
-		if (power < (float) pow2 * (avg - stdev_lo) || power > (float) pow2 * (avg + stdev_hi)) {
-			*ctx->out << "Pruned prime " << prime_database.get_prime_string(p) << ".  Power2 is " << pow2 << ", power to generate is " << (int) power
-				  << ".  Valid range is " << (float) pow2 * (avg - stdev_lo) << " to " << (float) pow2 * (avg + stdev_hi) << '\n';
-			*ctx->out << "Average is " << avg << ", stdev is " << stdev << ", stdevs from average is " << (power / (float) pow2 - avg) / stdev << '\n';
-		}
+		z = (power / (float) pow2 - avg) / stdev;
+		sum += z * z;
+		*ctx->out << "Prime " << prime_database.get_prime_string(p) << ": power to generate is " << (int) power
+			  << ", expected " << (float) pow2 * avg << ", z = " << z << '\n';
 	}
+	*ctx->out << "Power2 is " << pow2 << ", sum of z^2 is " << sum << ", cutoff at depth " << search_depth << " is " << ZPRUNE_R2[search_depth];
+	if (search_depth == SEARCH_DEPTH && ZPRUNE_LEAF_MIN > 0.0f) *ctx->out << " (leaves need more than " << ZPRUNE_LEAF_MIN_R2 << ")";
+	*ctx->out << '\n';
 }
 
 // Validate net_powers (for debugging)
@@ -3631,7 +3614,6 @@ int __cdecl main (int argc, char *argv[])
 {
 	int	verifying, refinding, charting, effective, misses;
 	int	i, pow2, pow2end, argnum;
-	char	buf[20], buf2[20];
 
 // Process the command line
 
@@ -3664,33 +3646,28 @@ int __cdecl main (int argc, char *argv[])
 		return (1);
 	}
 	HEURISTICS_BEFORE_PREP = IniGetInt (INI_FILE, "EarlyHeuristics", 1);
-	IniGetString (INI_FILE, "DefaultPrune", buf, sizeof (buf), "2.0");
-	IniGetString (INI_FILE, "DefaultPruneHi", buf2, sizeof (buf2), buf);
-	{	char default_prune[20];		// The default must not be the output buffer (overlapping strcpy)
-		strcpy (default_prune, buf);
-		IniGetString (INI_FILE, "DefaultPruneLo", buf, sizeof (buf), default_prune); }
-	for (i = 0; i < SEARCH_DEPTH; i++) {
-		char	str[20], override[20];
-		HSEARCH_LO[i] = (float) atof (buf);
-		HSEARCH_HI[i] = (float) atof (buf2);
-		if (i != SEARCH_DEPTH-1) {
-			sprintf (str, "Prune%d", i+1);
-			IniGetString (INI_FILE, str, override, sizeof (override), NULL);
-			if (override[0]) HSEARCH_LO[i] = HSEARCH_HI[i] = (float) atof (override);
-			sprintf (str, "Prune%dLo", i+1);
-			IniGetString (INI_FILE, str, override, sizeof (override), NULL);
-			if (override[0]) HSEARCH_LO[i] = (float) atof (override);
-			sprintf (str, "Prune%dHi", i+1);
-			IniGetString (INI_FILE, str, override, sizeof (override), NULL);
-			if (override[0]) HSEARCH_HI[i] = (float) atof (override);
+	{	// The per-prime box pruning (DefaultPrune, PruneN, PruneNLo, PruneNHi) is gone; say so rather than silently ignore it
+		char	value[20];
+		bool	old = false;
+		const char *suffix[3] = {"", "Lo", "Hi"};
+		for (int j = 0; j < 3 && !old; j++) {
+			char	str[24];
+			sprintf (str, "DefaultPrune%s", suffix[j]);
+			IniGetString (INI_FILE, str, value, sizeof (value), NULL);
+			if (value[0]) old = true;
+			for (i = 1; i <= MAX_SEARCH_DEPTH + 1 && !old; i++) {
+				sprintf (str, "Prune%d%s", i, suffix[j]);
+				IniGetString (INI_FILE, str, value, sizeof (value), NULL);
+				if (value[0]) old = true;
+			}
 		}
+		if (old) std::cout << "Note: DefaultPrune and PruneN are no longer used; pruning is set by ZPrune1..ZPrune" << SEARCH_DEPTH << " (default 99.9)\n";
 	}
 	for (i = 1; i <= SEARCH_DEPTH; i++) {
 		char	str[20], value[20];
 		sprintf (str, "ZPrune%d", i);
 		IniGetString (INI_FILE, str, value, sizeof (value), NULL);
 		ZPRUNE_COVERAGE[i] = value[0] ? (float) atof (value) : 99.9f;	// Levels left out keep 99.9% (|z| <= 3.29 at depth 1)
-		if (value[0]) ZPRUNING = TRUE;
 	}
 	for (i = 1; i <= SEARCH_DEPTH; i++) {
 		if (ZPRUNE_COVERAGE[i] <= 0.0f || ZPRUNE_COVERAGE[i] >= 100.0f) { std::cout << "ZPrune values must be between 0 and 100\n"; return (1); }
@@ -3700,8 +3677,8 @@ int __cdecl main (int argc, char *argv[])
 		IniGetString (INI_FILE, "ZPruneLeafMin", value, sizeof (value), NULL);
 		if (value[0]) {
 			ZPRUNE_LEAF_MIN = (float) atof (value);
-			if (!ZPRUNING || ZPRUNE_LEAF_MIN <= 0.0f || ZPRUNE_LEAF_MIN >= ZPRUNE_COVERAGE[SEARCH_DEPTH]) {
-				std::cout << "ZPruneLeafMin needs ZPrune values and must be between 0 and ZPrune" << SEARCH_DEPTH << "\n";
+			if (ZPRUNE_LEAF_MIN <= 0.0f || ZPRUNE_LEAF_MIN >= ZPRUNE_COVERAGE[SEARCH_DEPTH]) {
+				std::cout << "ZPruneLeafMin must be between 0 and ZPrune" << SEARCH_DEPTH << "\n";
 				return (1);
 			}
 			ZPRUNE_LEAF_MIN_R2 = (float) chi2_quantile (ZPRUNE_LEAF_MIN / 100.0, SEARCH_DEPTH);
@@ -3839,20 +3816,13 @@ int __cdecl main (int argc, char *argv[])
 		std::cout << (HEURISTICS_BEFORE_PREP ? "An early " : "A late ");
 		for (i = 0; i < SEARCH_DEPTH; i++) {
 			if (i) std::cout << '/';
-			if (ZPRUNING)
-				std::cout << ZPRUNE_COVERAGE[i+1] << "%";
-			else if (HSEARCH_LO[i] == HSEARCH_HI[i])
-				std::cout << 100*HSEARCH_LO[i];
-			else
-				std::cout << 100*HSEARCH_LO[i] << '-' << 100*HSEARCH_HI[i];
+			std::cout << ZPRUNE_COVERAGE[i+1] << "%";
 		}
-		if (ZPRUNING) {
-			std::cout << " sum-of-z^2 (cutoffs";
-			for (i = 1; i <= SEARCH_DEPTH; i++) std::cout << ' ' << std::setprecision (3) << ZPRUNE_R2[i];
-			if (ZPRUNE_LEAF_MIN > 0.0f)
-				std::cout << "; leaves only above " << ZPRUNE_LEAF_MIN << "%, " << ZPRUNE_LEAF_MIN_R2;
-			std::cout << std::setprecision (6) << ")";
-		}
+		std::cout << " sum-of-z^2 (cutoffs";
+		for (i = 1; i <= SEARCH_DEPTH; i++) std::cout << ' ' << std::setprecision (3) << ZPRUNE_R2[i];
+		if (ZPRUNE_LEAF_MIN > 0.0f)
+			std::cout << "; leaves only above " << ZPRUNE_LEAF_MIN << "%, " << ZPRUNE_LEAF_MIN_R2;
+		std::cout << std::setprecision (6) << ")";
 		if (STRATEGY == 1)
 			std::cout << " wac-a-mole";
 		else if (STRATEGY == 2)

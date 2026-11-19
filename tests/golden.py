@@ -45,20 +45,20 @@ def with_settings(ini, **settings):
 
 
 PRODUCTION_INI = (ROOT / "configs" / "mpfn.ini").read_text() + SEED
-# The production settings before the fitted pruning tables became the default: built-in tables, original multipliers,
-BUILTIN_INI = ("LastName=Woltman\nStrategy=4\nSearchDepth=8\nPrune1=4.4\nPrune2=3.8\nPrune3=3.7\nPrune4=3.6\n"
-               "Prune5=1.6\nPrune6=1.2\nPrune7=1.1\nPrune8=1.0\nPrune9=1.0\nDefaultPrune=1.0\nSettleCount=3000\n"
+# The production settings before the fitted pruning tables became the default: built-in tables, default ZPrune (99.9),
+BUILTIN_INI = ("LastName=Woltman\nStrategy=4\nSearchDepth=8\nSettleCount=3000\n"
                "ConflictCheckCount=20\nPrint5=0\nPrint7=0\nMinSubst=6\nMaxSubst=11\nOverpower=0\nLinearPasses=0\n"
                "SearchWeights=0,0,2,4,4,8,8,0\nWeight2=0\nScoreMultipliers=0\nMoleWeight=1\nPerturbateLow=0\n" + SEED)   # and the original scoring
 def wide_ini(strategy):
-    return (f"LastName=Woltman\nStrategy={strategy}\nDefaultPrune=6.0\n"
+    return (f"LastName=Woltman\nStrategy={strategy}\n" + "".join(f"ZPrune{d}=99.9999\n" for d in range(1, 9)) +
             "SettleCount=3000\nConflictCheckCount=20\n" + SEED)
 
 
 WIDE_INI = wide_ini(4)
 # Large 2^k, where wac-a-mole and medium-prime conflicts dominate.  The power of 3
 # is fixed and pruning is tight so the whole tree takes seconds.
-HIGH_INI = ("LastName=Woltman\nStrategy=4\nDefaultPrune=0.95\nSettleCount=3000\n"
+HIGH_INI = ("LastName=Woltman\nStrategy=4\nZPrune1=66\nZPrune2=43\nZPrune3=28\nZPrune4=19\nZPrune5=12\nZPrune6=8\n"
+            "ZPrune7=5\nZPrune8=0.5\nSettleCount=3000\n"
             "ConflictCheckCount=20\nMinSubst=6\nMaxSubst=11\nOnlyPow3=107\nStats=50\n" + SEED)
 # data/mpfn.srt is data/mpfn.db sorted by tools/sort_mpfn.py
 MPFN_DATA = ["chains168.db", "subst.db", "mpfn.srt", "heuristics.txt"]
@@ -87,7 +87,7 @@ CASES = {
     # A complete small search (2^66..2^67) with the production settings.
     "search": [dict(prog="mpfn", args=["66", "67"], ini=with_settings(PRODUCTION_INI, Stats=500),
                     data=MPFN_DATA, golden="search.txt.gz")],
-    # Every search-tree leaf of 2^373 * 3^107 under tight pruning (~2850 wac-a-mole runs).
+    # Every search-tree leaf of 2^373 * 3^107 under tight pruning (~1900 wac-a-mole runs).
     "search_high": [dict(prog="mpfn", args=["373", "373"], ini=HIGH_INI, data=MPFN_DATA,
                          golden="search_high.txt.gz")],
     # The same two searches on worker threads.  Each pair must match one golden: the output may depend

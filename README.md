@@ -46,34 +46,28 @@ mpfn -r           # try to re-find every known MPFN (measures search quality)
 ```
 
 `SearchDepth` in `mpfn.ini` sets how many primes after 2 are searched exhaustively
-(1 to 8, default 8; `PruneN` gives the pruning width at level N). The number of
+(1 to 8, default 8; `ZPruneN` sets the pruning at level N, below). The number of
 small primes and their bit layout are still compile-time constants in
 `src/mpfn/mpfn.cpp`.
 
 `HeuristicsFile=heuristics.txt` (copy `data/heuristics.txt`) replaces the
 built-in pruning tables with ones fitted from all known MPFNs, per search depth
-and prime and without the old cap at 2^125. `configs/mpfn.ini` uses them, with
-`PruneN` multipliers 1.4× the earlier values (4.4 3.8 3.7 3.6 1.6 1.2 1.1 1.0):
-at depth 8 that searches a similar-size tree while keeping about 3.7× as many
-known MPFNs (about 2× at depth 6). Without `HeuristicsFile` the built-in tables
-are used, which need the earlier multipliers. See docs/PLAN.md.
+and prime and without the old cap at 2^125. `configs/mpfn.ini` uses them.
+Without `HeuristicsFile` the built-in tables are used. See docs/PLAN.md.
 
 `HeuristicWindow` (default 2.0; `configs/mpfn.ini` uses 8) is how many extra
-standard deviations beyond `PruneN` the search uses when choosing which powers
+standard deviations beyond the largest |z| the ZPrune cutoff allows the search uses when choosing which powers
 of the next search prime to try. Those powers are chosen before their sigma
 chains are added, and a chain can move a power into range, so a margin of 2
 skipped most nodes that pass the pruning test (about 98% at depth 8). With 8,
-the search tries everything the pruning accepts; expect a much larger tree for
-the same `PruneN`, and lower `PruneN` if that is too slow. `CountLeaves=1` only counts the leaves
+the search tries everything the pruning accepts. `CountLeaves=1` only counts the leaves
 of the search tree that survive pruning, to measure a pruning setup.
 
 `BestFirst=1` collects all the leaves of each power of 2 first (cheap compared
 with wac-a-mole), ranks them by the sum over the search primes of z², how far
 each prime's remaining power is from what the pruning statistics expect, and
 runs wac-a-mole on the most promising first. `BestFirstFraction=F` (default
-1.0) runs only the best fraction F. Widening `PruneN` a little and running the
-best ~40% finds about 30% more MPFNs per hour than the ordinary search with a
-`PruneN` giving the same number of leaves (docs/PLAN.md). Progress
+1.0) runs only the best fraction F. Progress
 lines (`3^N`) are not printed in this mode. `LeafLog=<file>` writes one CSV
 line per wac-a-mole run (leaf features, score along the way, outcome, and how
 the run ended: how far from an MPFN, how often it returned to an earlier state,
@@ -118,17 +112,16 @@ next kick often picks the same prime again; `PerturbateGuard` (default 1) skips 
 of its bit field (163..199 hold only -7..8, and an overflow sent them to powers 15-19); 2 shrinks such a kick to the
 largest that fits instead; 0 is the old behavior. Recall is the same either way.
 
-`ZPrune1=c1` … `ZPruneN=cN` (percent) switch pruning from the per-prime box
-(`PruneN`: every search prime within PruneN standard deviations) to a sum-of-z²
+`ZPrune1=c1` … `ZPruneN=cN` (percent) set the pruning, a sum-of-z²
 cut: a node at depth d is kept when Σz² over the search primes up to d is at
 most the chi-square quantile with d degrees of freedom for coverage c_d. The
 known MPFNs' Σz² follow that distribution closely, so c_d is about the share of
 them a search keeps through depth d (`tools/zsq_stats.py --zprune c1,...,cN`
-reports it exactly). Levels left out use 99.9. `PruneN` is ignored while any
-ZPrune is set; note that without ZPrune, `PruneN` at the last search depth is
-ignored too and `DefaultPrune` applies. `PruneStats=1` adds a line per 2^k with
+reports it exactly). Levels left out use 99.9. The older per-prime box pruning
+(`PruneN`, `DefaultPrune`: every search prime within N standard deviations) has
+been removed; mpfn prints a note if an ini still sets it. `PruneStats=1` adds a line per 2^k with
 the nodes kept/tested at each depth and the share of CPU spent walking the tree.
-`ZPruneLeafMin=c` (with ZPrune set) also drops leaves at or inside coverage c, so wac-a-mole runs only on
+`ZPruneLeafMin=c` also drops leaves at or inside coverage c, so wac-a-mole runs only on
 the band between c and the last ZPrune value, e.g. `ZPrune6=80` with `ZPruneLeafMin=60` searches the 60-80% shell
 that searches of the most likely leaves skipped (`zsq_stats.py --zprune ... --leaf-min 60` gives its share).
 

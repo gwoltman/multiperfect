@@ -11,20 +11,17 @@ with mean and sd from the fitted tables (data/heuristics.txt, interpolated as
 mpfn does).  S = sum of z^2 over p <= d.  If the z's were independent standard
 normals, S would follow chi-square with d degrees of freedom.
 
-Prints, per depth, quantiles of S by band of pow2 next to the chi-square ones,
-and how many known MPFNs the current box pruning (|z| <= PruneN at every depth
-1..d) keeps compared with an S <= R^2 cut at depth d keeping the same number.
+Prints, per depth, quantiles of S by band of pow2 next to the chi-square ones.
 --csv writes one row per (MPFN, depth); --html writes a scatter plot of S
 against pow2 with quantile curves.
 
-Usage: zsq_stats.py [--tables data/heuristics.txt] [--ini configs/mpfn.ini] [--csv FILE] [--html FILE]
+Usage: zsq_stats.py [--tables data/heuristics.txt] [--csv FILE] [--html FILE]
        [--train even|odd]   (fit is in-sample unless the tables were fitted with the other half)
 """
 
 import argparse
 import bisect
 import math
-import re
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -67,18 +64,6 @@ def quantile(sorted_vals, q):
     lo = int(i)
     hi = min(lo + 1, len(sorted_vals) - 1)
     return sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * (i - lo)
-
-
-def read_prunes(ini):
-    """PruneN (symmetric) for N = 1..8 from an mpfn.ini, defaulting to DefaultPrune, then DefaultPrune.
-    (mpfn ignores PruneN at the last search depth, which always uses DefaultPrune.)"""
-    vals = {}
-    for line in Path(ini).read_text().splitlines():
-        m = re.match(r"\s*(Prune(\d+)|DefaultPrune)\s*=\s*([\d.]+)", line)
-        if m:
-            key = int(m[2]) if m[2] else 0
-            vals.setdefault(key, float(m[3]))
-    return [vals.get(n, vals.get(0, 2.0)) for n in range(1, 9)], vals.get(0, 2.0)
 
 
 def collect(table):
@@ -144,7 +129,6 @@ def html_plot(path, points, curves):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tables", type=Path, default=ROOT / "data" / "heuristics.txt")
-    ap.add_argument("--ini", type=Path, default=ROOT / "configs" / "mpfn.ini")
     ap.add_argument("--train", choices=["even", "odd"], help="use only alternate entries of mpfn.srt")
     ap.add_argument("--csv", type=Path)
     ap.add_argument("--html", type=Path)
@@ -156,7 +140,6 @@ def main():
     hs.TRAIN = args.train
 
     rows = collect(hs.read_tables(args.tables))
-    prunes, default_prune = read_prunes(args.ini)
     total = len({r[0] for r in rows if r[1] == 1})
 
     if args.csv:
@@ -171,8 +154,6 @@ def main():
         by_mpfn[idx][d] = (pow2, zs)
 
     print(f"{total} known MPFNs; tables {args.tables.name}{' (train ' + args.train + ')' if args.train else ''}")
-    print(f"Box pruning from {args.ini.name}: " + ", ".join(f"Prune{n+1}={v:g}" for n, v in enumerate(prunes))
-          + f", DefaultPrune={default_prune:g} (used at the last depth)")
     points, curves = {}, {}
     for d in DEPTHS:
         data = [(by_mpfn[i][d][0], sum(z * z for z in by_mpfn[i][d][1])) for i in by_mpfn if d in by_mpfn[i]]
@@ -187,16 +168,6 @@ def main():
         vals = sorted(s for _, s in data)
         print(f"  all        {len(vals):5d}  " + "".join(f"{quantile(vals, q):8.2f}" for q in QUANTILES) + f"  {sum(vals)/len(vals):8.2f}")
         print(f"  chi2({d})          " + "".join(f"{chi2_quantile(q, d):8.2f}" for q in QUANTILES) + f"  {d:8.2f}")
-
-        # Box pruning: kept if |z| <= Prune_j for every prime at every depth j <= d
-        def box_ok(i):
-            return all(j in by_mpfn[i] and max(abs(z) for z in by_mpfn[i][j][1]) <= (prunes[j - 1] if j < d else default_prune)
-                       for j in range(1, d + 1))
-        kept = [i for i in by_mpfn if d in by_mpfn[i] and box_ok(i)]
-        s_all = sorted(sum(z * z for z in by_mpfn[i][d][1]) for i in by_mpfn if d in by_mpfn[i])
-        frac = len(kept) / total
-        print(f"  box pruning (depth-{d} search) keeps {len(kept)} ({100*frac:.1f}% of all known); "
-              f"S <= {quantile(s_all, len(kept) / len(s_all)):.2f} at depth {d} alone keeps the same number")
 
         points[d] = data
         srt = sorted(data)
