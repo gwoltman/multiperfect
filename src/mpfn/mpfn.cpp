@@ -3629,7 +3629,7 @@ void search_state::fix_locked_primes (
 
 int __cdecl main (int argc, char *argv[])
 {
-	int	verifying, refinding, charting, effective;
+	int	verifying, refinding, charting, effective, misses;
 	int	i, pow2, pow2end, argnum;
 	char	buf[20], buf2[20];
 
@@ -3931,12 +3931,14 @@ int __cdecl main (int argc, char *argv[])
 			std::cout << "Searching for MPFNs from effective 2^" << pow2 << " to 2^" << pow2end << ".\n" << std::flush;
 		else
 			std::cout << "Searching for MPFNs from 2^" << pow2 << " to 2^" << pow2end << ".\n" << std::flush;
-		for (i = pow2; ; i++) {
+		for (i = pow2, misses = 0; ; i++) {
 			if (effective) {
 				sigma_chain *sc;
 				int	effpow;
 				sc = sigma_chain_database.carefully_get_sigma_chain (0, i);
-				if (sc == NULL) break;
+				// Skip a power of 2 with no chain (2^486 is the first); stop only after a long run of them (past the database's end)
+				if (sc == NULL) { if (++misses >= 100) break; continue; }
+				misses = 0;
 				effpow = - sc->get_small_powers()->get2();
 				if (effpow < pow2 || effpow > pow2end) continue;
 			} else {
