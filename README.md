@@ -120,10 +120,23 @@ them a search keeps through depth d (`tools/zsq_stats.py --zprune c1,...,cN`
 reports it exactly). Levels left out use 99.9. The older per-prime box pruning
 (`PruneN`, `DefaultPrune`: every search prime within N standard deviations) has
 been removed; mpfn prints a note if an ini still sets it. `PruneStats=1` adds a line per 2^k with
-the nodes kept/tested at each depth and the share of CPU spent walking the tree.
+the nodes kept/tested at each depth, the share of CPU spent walking the tree, and the
+share of leaf time spent in the medium-prime conflict checks (work_on_queue).
 `ZPruneLeafMin=c` also drops leaves at or inside coverage c, so wac-a-mole runs only on
 the band between c and the last ZPrune value, e.g. `ZPrune6=80` with `ZPruneLeafMin=60` searches the 60-80% shell
 that searches of the most likely leaves skipped (`zsq_stats.py --zprune ... --leaf-min 60` gives its share).
+
+`MediumCounts=1` keeps the medium-prime counts of the conflict checks between calls and
+updates them from the sigma chains whose power changed, visiting only the medium primes out of
+balance, instead of rebuilding them on every check. The results are identical (every golden
+case reproduces bit-exactly; `tests/golden.py --set MediumCounts=1` checks it), the checks
+take about half the time (14% of leaf time to 7% at 2^290), and a search uses 4-5% less CPU.
+`MediumCountsCheck=1` compares the counts with a full rebuild on every check (debugging).
+Two experiments build on it, neither of which changed how many known MPFNs `-r` re-finds
+(8 seeds, within noise at every 2^k band): `ConflictWeight=w` adds w times the number of
+medium primes out of balance to each first-better-of trial's score (and costs about 60% more
+time), and `RepairNow=1` repairs a medium conflict right after the step that created it
+rather than at the next `ConflictCheckCount` check.
 
 LeafLog, NearMissLog and DataLog also work with `-r`.
 

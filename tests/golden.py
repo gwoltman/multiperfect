@@ -142,11 +142,13 @@ def run_step(step, bin_dir, work, timeout):
     return proc.returncode, normalize(output.decode("utf-8", errors="replace"))
 
 
-def check_case(name, bin_dir, update, keep, timeout):
+def check_case(name, bin_dir, update, keep, timeout, settings=None):
     work = Path(tempfile.mkdtemp(prefix=f"mpfn_{name}_"))
     ok = True
     try:
         for step in CASES[name]:
+            if settings and "ini" in step:
+                step = dict(step, ini=with_settings(step["ini"], **settings))
             rc, out = run_step(step, bin_dir, work, timeout)
             want_rc = step.get("rc", 0)
             golden = GOLDEN / step["golden"]
@@ -204,12 +206,18 @@ def main():
     ap.add_argument("--update", action="store_true", help="rewrite golden files")
     ap.add_argument("--keep", action="store_true", help="keep scratch directories")
     ap.add_argument("--timeout", type=int, default=600, help="per-step timeout (s)")
+    ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                    help="add an ini setting to every mpfn run, e.g. to check that an option which must not change "
+                         "the output (MediumCounts=1) reproduces the goldens; never combine with --update")
     args = ap.parse_args()
+    settings = dict(kv.split("=", 1) for kv in args.set)
+    if settings and args.update:
+        ap.error("--set cannot be combined with --update")
 
     names = args.case or ["all"]
     if "all" in names:
         names = list(CASES)
-    results = [check_case(n, args.bin_dir.resolve(), args.update, args.keep, args.timeout)
+    results = [check_case(n, args.bin_dir.resolve(), args.update, args.keep, args.timeout, settings)
                for n in names]
     return 0 if all(results) else 1
 

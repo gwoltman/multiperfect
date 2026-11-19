@@ -248,6 +248,17 @@ float	ZPRUNE_R2[MAX_SEARCH_DEPTH+1];
 float	ZPRUNE_LEAF_MIN = 0.0f;
 float	ZPRUNE_LEAF_MIN_R2 = 0.0f;
 int	PRUNE_STATS = FALSE;
+// MediumCounts=1: keep work_on_queue's medium-prime counts between calls and update them from the sigma chains that changed,
+// instead of rebuilding them on every call (same results).  MediumCountsCheck=1 compares them with a full rebuild each call.
+int	MEDIUM_COUNTS = 0;
+int	MEDIUM_COUNTS_CHECK = 0;
+// ConflictWeight=w (needs MediumCounts=1): first-better-of trials add w times the number of medium primes out of balance
+// (generated a different number of times than their power: a conflict the next medium check will have to repair)
+int	CONFLICT_WEIGHT = 0;
+// RepairNow=1 (needs MediumCounts=1): repair medium conflicts right after the wac-a-mole step that created them
+int	REPAIR_NOW = 0;
+static thread_local bool medium_counts_valid = false;	// Cleared when medium_powers_above_one is reset or changed outside work_on_queue
+static inline void invalidate_medium_counts () { medium_counts_valid = false; }
 // ContinueAfterBalance=N: after wac-a-mole balances the middle primes without making an MPFN, kick k random wac-a-mole
 // primes by one power and rebalance, up to N more times, within what is left of the leaf's SettleCount
 int	CONTINUE_AFTER_BALANCE = 0;		// PruneStats=1: print nodes tested/kept per depth and the CPU split per 2^k
@@ -869,6 +880,7 @@ struct search_stats {
 	long long kept[MAX_SEARCH_DEPTH+1] = {0};	// ... and kept
 	unsigned long long traverse_ticks = 0;		// TSC ticks in traverse (walking and pruning the tree; never reset)
 	unsigned long long leaf_ticks = 0;		// ... in finish_search (wac-a-mole and the rest of each leaf)
+	unsigned long long woq_ticks = 0;		// ... in work_on_queue (part of leaf_ticks; PruneStats=1 only)
 	long long rebalanced = 0;		// ContinueAfterBalance: new balanced states found after the first (never reset)
 	long long rebalance_repeats = 0;	// ... balanced states already seen at this leaf
 	long long rebalance_winners = 0;	// ... MPFNs found from them
@@ -1539,6 +1551,7 @@ public:
 		ID	p = sc->get_prime ();
 		int	power = sc->get_power ();
 		quiet_sigma_chain_failure = 1;
+		invalidate_medium_counts ();
 		if (p == 0) {
 			memset (search_powers, 0, sizeof (search_powers));
 			memset (small_powers, 0, sizeof (small_powers));
@@ -1557,11 +1570,16 @@ public:
 	void prep_for_search () {
 		memset (small_powers, 0, sizeof (small_powers));	// Clear the small powers
 		medium_powers_above_one.clear();			// Clear the medium powers
+		invalidate_medium_counts ();
 		work_on_queue ();					// Do the initial medium power conflict check (prior to testing heuristics)
 	}
 
 	// Work on resolving the medium powers.  Returns success if all conflicts resolved.
 	void work_on_queue (bool count_in_stats = FALSE, unsigned char *contributing_small_primes = NULL);
+	void work_on_queue_full (unsigned char *contributing_small_primes, bool count_in_stats);
+	void work_on_queue_tracked (unsigned char *contributing_small_primes, bool count_in_stats);
+	void medium_sync (const unsigned char *powers);
+	int medium_conflicts (const unsigned char *powers);
 	int is_conflicted () { return (conflicted); }
 
 	// Print the search state
@@ -2204,6 +2222,52 @@ struct medium_power_counts {
 };
 static thread_local medium_power_counts medium_power_scratch;
 
+// MediumCounts=1: work_on_queue's medium-prime counts kept between calls.  The counts are a sum over the sigma chains in use
+// (search primes, small primes with a nonzero power, and medium_powers_above_one), so a call only has to apply the chains
+// whose power changed since the last call, found by comparing the powers with the shadow copies the counts were built
+// from.  above[] mirrors medium_powers_above_one (0 = power 0 or 1).  A medium is out of balance when its count n and power
+// a disagree (n <= 1 needs a = 0, n >= 2 needs a = n); dirty holds exactly the mediums out of balance, so the repair loop
+// visits only those, in the same decreasing-ID order as the full rebuild (which skips the balanced ones).  num_over counts
+// the mediums with n >= 2.  The counts are rebuilt from scratch when medium_powers_above_one is reset or changed outside
+// work_on_queue (invalidate_medium_counts).
+struct medium_tracker {
+	int16_t	count[MAX_PRIME_DATABASE_SIZE];		// The counts
+	uint64_t dirty[(MAX_PRIME_DATABASE_SIZE+63)/64];
+	unsigned char above[MAX_PRIME_DATABASE_SIZE];	// Power of each medium in medium_powers_above_one, else 0
+	int	num_over;				// Mediums with a count of 2 or more
+	int	num_dirty;				// Mediums out of balance (the dirty bits set)
+	unsigned char shadow_small[NUM_SMALL_PRIMES];	// small_powers the counts reflect
+	int	shadow_search[MAX_SEARCH_DEPTH+1];	// search_powers the counts reflect
+	const void *owner;				// The search_state the counts belong to (valid while medium_counts_valid)
+
+	// Set or clear m's dirty bit from its count and power
+	void refresh (ID m) {
+		int	n = count[m], a = above[m];
+		uint64_t bit = 1ULL << (m & 63), old = dirty[m >> 6];
+		dirty[m >> 6] = (n <= 1 ? a != 0 : a != n) ? old | bit : old & ~bit;
+		num_dirty += (int) ((dirty[m >> 6] & bit) != 0) - (int) ((old & bit) != 0);
+	}
+	void add (ID m, int d) {
+		int	n = count[m];
+		num_over += (n + d > 1) - (n > 1);
+		count[m] = (int16_t) (n + d);
+		refresh (m);
+	}
+	void set_above (ID m, int a) { above[m] = (unsigned char) a; refresh (m); }
+	// The largest dirty ID below limit, or -1
+	int dirty_below (int limit) {
+		if (limit <= 0) return (-1);
+		int	i = limit - 1, w = i >> 6;
+		uint64_t bits = dirty[w] & (~0ULL >> (63 - (i & 63)));
+		for ( ; ; ) {
+			if (bits) { unsigned long r; _BitScanReverse64 (&r, bits); return ((w << 6) + (int) r); }
+			if (--w < 0) return (-1);
+			bits = dirty[w];
+		}
+	}
+};
+static thread_local medium_tracker medium_track;
+
 // The medium-prime list of each sigma chain of a small prime that is not searched, or NULL when the list is empty, in one
 // compact table indexed by small_medium_base[p] + power.  work_on_queue walks the lists of every small prime on each call;
 // most are empty, and finding that out through the sigma chain objects costs scattered cache misses.
@@ -2217,12 +2281,29 @@ static void build_small_medium_table ()
 		total += prime_database.get_sigma_chain_count (p) + 1 + 16;	// The row's length (set_sigma_chain pads it by 16)
 	}
 	small_medium_lists = (ID **) calloc (total, sizeof (ID *));
+	// Copy the lists into one block, in order, so the ones in use sit close together in the cache
+	size_t	pool_size = 0;
 	for (p = SEARCH_DEPTH+1; p < NUM_SMALL_PRIMES; p++) {
 		if (sigma_chain_rows[p] == NULL) continue;
 		len = prime_database.get_sigma_chain_count (p) + 1 + 16;
 		for (pow = 0; pow < len; pow++) {
 			sigma_chain *sc = sigma_chain_rows[p][pow];
-			if (sc != NULL && *sc->get_medium_list ()) small_medium_lists[small_medium_base[p] + pow] = sc->get_medium_list ();
+			if (sc == NULL || !*sc->get_medium_list ()) continue;
+			ID *m = sc->get_medium_list ();
+			while (*m) m++;
+			pool_size += m - sc->get_medium_list () + 1;
+		}
+	}
+	ID *pool = (ID *) malloc ((pool_size + 1) * sizeof (ID));
+	for (p = SEARCH_DEPTH+1; p < NUM_SMALL_PRIMES; p++) {
+		if (sigma_chain_rows[p] == NULL) continue;
+		len = prime_database.get_sigma_chain_count (p) + 1 + 16;
+		for (pow = 0; pow < len; pow++) {
+			sigma_chain *sc = sigma_chain_rows[p][pow];
+			if (sc == NULL || !*sc->get_medium_list ()) continue;
+			small_medium_lists[small_medium_base[p] + pow] = pool;
+			for (ID *m = sc->get_medium_list (); *m; m++) *pool++ = *m;
+			*pool++ = 0;
 		}
 	}
 }
@@ -2248,13 +2329,24 @@ void search_state::work_on_queue (
 	bool	count_in_stats,				// True if this call should be included in the stats
 	unsigned char *contributing_small_primes)	// Optional returned bit array of small primes that resulted in medium_powers_above_one
 {
+	unsigned long long start = PRUNE_STATS ? __rdtsc () : 0;
+	if (count_in_stats) ctx->stats.woq_calls++;
+	if (MEDIUM_COUNTS) work_on_queue_tracked (contributing_small_primes, count_in_stats);
+	else work_on_queue_full (contributing_small_primes, count_in_stats);
+	if (PRUNE_STATS) ctx->stats.woq_ticks += __rdtsc () - start;
+}
+
+// work_on_queue rebuilding the medium counts from scratch on every call (MediumCounts=0)
+void search_state::work_on_queue_full (
+	unsigned char *contributing_small_primes,
+	bool	count_in_stats)
+{
 	ID	p, *m, failed_chain;
 	sigma_chain *sc;
 	medium_power_counts &medium_powers = medium_power_scratch;
 	std::map<ID,char>::iterator it2;
 	int	i, done, base, pid;
 
-	if (count_in_stats) ctx->stats.woq_calls++;
 
 // Add up all the medium powers in the added sigma chains
 
@@ -2386,6 +2478,231 @@ void search_state::work_on_queue (
 	medium_powers.clear ();
 }
 
+// Bring the medium counts up to date for the small prime powers in powers (small_powers, or a trial of them): rebuild them,
+// or apply the sigma chains whose power changed since the counts were last brought up to date
+void search_state::medium_sync (
+	const unsigned char *powers)
+{
+	medium_tracker &T = medium_track;
+	ID	p, *m;
+	sigma_chain *sc;
+
+	if (!medium_counts_valid || T.owner != this) {
+		memset (T.count, 0, sizeof (T.count));
+		memset (T.dirty, 0, sizeof (T.dirty));
+		memset (T.above, 0, sizeof (T.above));
+		T.num_over = 0;
+		T.num_dirty = 0;
+		for (std::map<ID,char>::iterator it2 = medium_powers_above_one.begin(); it2 != medium_powers_above_one.end(); it2++)
+			T.set_above (it2->first, it2->second);
+		for (p = 0; p <= SEARCH_DEPTH; p++) {
+			T.shadow_search[p] = search_powers[p];
+			if (search_powers[p] == 0) continue;
+			sc = sigma_chain_database.get_sigma_chain (p, search_powers[p]);
+			for (m = sc->get_medium_list (); *m; m++) T.add (*m, 1);
+		}
+		for (p = SEARCH_DEPTH+1; p < NUM_SMALL_PRIMES; p++) {
+			T.shadow_small[p] = powers[p];
+			if (powers[p] == 0 || (m = small_medium_list (p, powers[p])) == NULL) continue;
+			for ( ; *m; m++) T.add (*m, 1);
+		}
+		for (std::map<ID,char>::iterator it2 = medium_powers_above_one.begin(); it2 != medium_powers_above_one.end(); it2++) {
+			sc = sigma_chain_database.get_sigma_chain (it2->first, it2->second);
+			for (m = sc->get_medium_list (); *m; m++) T.add (*m, 1);
+			sc = sigma_chain_database.get_sigma_chain (it2->first, 1);
+			for (m = sc->get_medium_list (); *m; m++) T.add (*m, -it2->second);
+		}
+		T.owner = this;
+		medium_counts_valid = true;
+	} else {
+		for (p = 0; p <= SEARCH_DEPTH; p++) {
+			if (search_powers[p] == T.shadow_search[p]) continue;
+			if (T.shadow_search[p]) {
+				sc = sigma_chain_database.get_sigma_chain (p, T.shadow_search[p]);
+				for (m = sc->get_medium_list (); *m; m++) T.add (*m, -1);
+			}
+			if (search_powers[p]) {
+				sc = sigma_chain_database.get_sigma_chain (p, search_powers[p]);
+				for (m = sc->get_medium_list (); *m; m++) T.add (*m, 1);
+			}
+			T.shadow_search[p] = search_powers[p];
+		}
+		// Find the small primes whose power changed, 32 at a time
+		for (int k = 0; k < NUM_SMALL_PRIMES; k += 32) {
+			uint32_t changed;
+			if (k + 32 <= NUM_SMALL_PRIMES)
+				changed = ~(uint32_t) _mm256_movemask_epi8 (_mm256_cmpeq_epi8 (_mm256_loadu_si256 ((const __m256i *) (powers + k)),
+										 _mm256_loadu_si256 ((const __m256i *) (T.shadow_small + k))));
+			else {
+				changed = 0;
+				for (int j = k; j < NUM_SMALL_PRIMES; j++) changed |= (uint32_t) (powers[j] != T.shadow_small[j]) << (j - k);
+			}
+			if (k == 0) changed &= ~0U << (SEARCH_DEPTH+1);
+			for ( ; changed; changed &= changed - 1) {
+				p = (ID) (k + _tzcnt_u32 (changed));
+				if (T.shadow_small[p] && (m = small_medium_list (p, T.shadow_small[p])) != NULL)
+					for ( ; *m; m++) T.add (*m, -1);
+				if (powers[p] && (m = small_medium_list (p, powers[p])) != NULL)
+					for ( ; *m; m++) T.add (*m, 1);
+				T.shadow_small[p] = powers[p];
+			}
+		}
+	}
+}
+
+// The number of medium primes out of balance with the small prime powers in powers (ConflictWeight)
+int search_state::medium_conflicts (
+	const unsigned char *powers)
+{
+	medium_sync (powers);
+	return (medium_track.num_dirty);
+}
+
+// work_on_queue with the medium counts kept between calls (MediumCounts=1).  Makes the same changes as work_on_queue.
+void search_state::work_on_queue_tracked (
+	unsigned char *contributing_small_primes,
+	bool	count_in_stats)
+{
+	medium_tracker &T = medium_track;
+	ID	p, *m, failed_chain;
+	sigma_chain *sc;
+	int	i, done, pid;
+
+	medium_sync (small_powers);
+
+	if (MEDIUM_COUNTS_CHECK) {	// Compare with a full rebuild
+		medium_power_counts &fresh = medium_power_scratch;
+		for (p = 0; p <= SEARCH_DEPTH; p++) {
+			if (search_powers[p] == 0) continue;
+			sc = sigma_chain_database.get_sigma_chain (p, search_powers[p]);
+			for (m = sc->get_medium_list (); *m; m++) fresh[*m]++;
+		}
+		for (p = SEARCH_DEPTH+1; p < NUM_SMALL_PRIMES; p++) {
+			if (small_powers[p] == 0 || (m = small_medium_list (p, small_powers[p])) == NULL) continue;
+			for ( ; *m; m++) fresh[*m]++;
+		}
+		for (std::map<ID,char>::iterator it2 = medium_powers_above_one.begin(); it2 != medium_powers_above_one.end(); it2++) {
+			sc = sigma_chain_database.get_sigma_chain (it2->first, it2->second);
+			for (m = sc->get_medium_list (); *m; m++) fresh[*m]++;
+			sc = sigma_chain_database.get_sigma_chain (it2->first, 1);
+			for (m = sc->get_medium_list (); *m; m++) fresh[*m] -= it2->second;
+		}
+		for (i = 0; i < MAX_PRIME_DATABASE_SIZE; i++) {
+			if (fresh.count[i] != T.count[i]) {
+				std::cout << "MediumCountsCheck: count of " << prime_database.get_prime_string ((ID) i) << " is " << T.count[i]
+					  << ", a full rebuild gives " << fresh.count[i] << '\n' << std::flush;
+				exit (1);
+			}
+		}
+		// above[] must mirror medium_powers_above_one, dirty must be the mediums out of balance, num_over the counts >= 2
+		int	over = 0;
+		for (i = 0; i < MAX_PRIME_DATABASE_SIZE; i++) {
+			std::map<ID,char>::iterator it2 = medium_powers_above_one.find ((ID) i);
+			int	power = it2 == medium_powers_above_one.end() ? 0 : it2->second;
+			int	n = T.count[i];
+			bool	out = n <= 1 ? (power != 0) : (power != n);
+			over += n > 1;
+			if (power != T.above[i] || out != (((T.dirty[i >> 6] >> (i & 63)) & 1) != 0)) {
+				std::cout << "MediumCountsCheck: " << prime_database.get_prime_string ((ID) i) << " has power " << power << " (tracked "
+					  << (int) T.above[i] << "), count " << n << ", dirty " << ((T.dirty[i >> 6] >> (i & 63)) & 1) << '\n' << std::flush;
+				exit (1);
+			}
+		}
+		int	ndirty = 0;
+		for (i = 0; i < (MAX_PRIME_DATABASE_SIZE+63)/64; i++) ndirty += (int) __popcnt64 (T.dirty[i]);
+		if (ndirty != T.num_dirty) { std::cout << "MediumCountsCheck: " << ndirty << " dirty, tracked " << T.num_dirty << '\n' << std::flush; exit (1); }
+		if (over != T.num_over) { std::cout << "MediumCountsCheck: " << over << " counts over 1, tracked " << T.num_over << '\n' << std::flush; exit (1); }
+		fresh.clear ();
+	}
+
+// Correct medium powers as necessary.  The same steps as work_on_queue, visiting only the mediums out of balance.
+
+	failed_chain = 0;
+	for (i = 0; i < BIG_SETTLE_COUNT; i++) {
+		done = TRUE;		// Assume we will not find any conflicts
+		for (int base = MAX_PRIME_DATABASE_SIZE; (pid = T.dirty_below (base)) >= 0; base = pid) {
+			int	old_power, new_power;
+
+			// Bypass prime where we could not get a sigma chain in hopes the medium power eventually changes
+			p = (ID) pid;
+			if (p == failed_chain) continue;
+
+			// p is out of balance: undo its high-power sigma chain (count 0 or 1), or change it to the count
+			new_power = T.count[p];
+			old_power = T.above[p];
+
+			// We'll need to rescan since we're about to add and subtract medium powers
+			done = FALSE;
+			woq_changes++;
+			if (count_in_stats) { ctx->stats.woq_did_work++; count_in_stats = 0; }
+
+			// Subtract the old high-power sigma chain
+			if (old_power > 1) {
+				sc = sigma_chain_database.get_sigma_chain (p, old_power);
+				net_powers[SEARCH_DEPTH].sub (sc->get_small_powers ());
+				for (m = sc->get_medium_list (); *m; m++) {
+					T.add (*m, -1);
+					if (*m == failed_chain) failed_chain = 0;
+				}
+				sc = sigma_chain_database.get_sigma_chain (p, 1);
+				for (m = sc->get_medium_list (); *m; m++) {
+					T.add (*m, old_power);
+					if (*m == failed_chain) failed_chain = 0;
+				}
+				medium_powers_above_one.erase (p);
+				T.set_above (p, 0);
+			}
+
+			// Add the new high-power sigma chain
+			if (new_power > 1) {
+				sc = sigma_chain_database.carefully_get_sigma_chain (p, new_power);
+				if (sc == NULL) {
+					failed_chain = p;
+					medium_powers_above_one.erase (p);
+					T.set_above (p, 0);
+				} else {
+					net_powers[SEARCH_DEPTH].add (sc->get_small_powers ());
+					for (m = sc->get_medium_list (); *m; m++) {
+						T.add (*m, 1);
+						if (*m == failed_chain) failed_chain = 0;
+					}
+					sc = sigma_chain_database.get_sigma_chain (p, 1);
+					for (m = sc->get_medium_list (); *m; m++) {
+						T.add (*m, -new_power);
+						if (*m == failed_chain) failed_chain = 0;
+					}
+					medium_powers_above_one[p] = new_power;
+					T.set_above (p, new_power);
+				}
+			}
+		}
+		if (done) break;
+	}
+
+// Generate the returned bit array of all the small primes that contributed to the medium_powers_above_one
+
+	if (contributing_small_primes != NULL) memset (contributing_small_primes, 0, divide_rounding_up (NUM_SMALL_PRIMES, 8));
+	if (contributing_small_primes != NULL && T.num_over) {		// (with no medium generated twice, none contributed)
+		for (p = 0; p <= SEARCH_DEPTH; p++) {
+			if (search_powers[p] == 0) continue;
+			sc = sigma_chain_database.get_sigma_chain (p, search_powers[p]);
+			for (m = sc->get_medium_list (); *m; m++) if (T.count[*m] > 1) { bitset (contributing_small_primes, p); break; }
+		}
+		uint64_t nonzero[3];
+		nonzero_powers_mask (small_powers, nonzero);
+		nonzero[0] &= ~0ULL << (SEARCH_DEPTH+1);
+		for (int w = 0; w < 3; w++) {
+			for (uint64_t bits = nonzero[w]; bits; bits &= bits - 1) {
+				p = (ID) (w * 64 + _tzcnt_u64 (bits));
+				if ((m = small_medium_list (p, small_powers[p])) == NULL) continue;
+				for ( ; *m; m++) if (T.count[*m] > 1) { bitset (contributing_small_primes, p); break; }
+			}
+		}
+	}
+
+	conflicted = failed_chain || !done;
+}
+
 int search_state::isNewMPFN ()
 {
 	int	i, j;
@@ -2446,6 +2763,7 @@ void search_state::apply_subst (
 	int	direction,
 	int	print)
 {
+	invalidate_medium_counts ();		// medium_powers_above_one may change below
 	for (int j = 0; (unsigned char) j < sub->num_powers; j++) {
 		int i = sub->x[j].prime;
 
@@ -2628,6 +2946,7 @@ void search_state::add2 (sigma_chain *sc)
 	memset (search_powers, 0, sizeof (search_powers));
 	memset (small_powers, 0, sizeof (small_powers));
 	medium_powers_above_one.clear ();
+	invalidate_medium_counts ();
 	net_powers[0] = *sc->get_small_powers ();
 	search_powers[0] = sc->get_power ();
 	search_depth = 0;
@@ -3349,6 +3668,14 @@ int search_state::wac_a_mole (
 			*ctx->data_log << ',' << semis_out << '\n';
 		}
 
+// RepairNow=1: repair medium conflicts as soon as the last step created one, not at the next periodic check
+
+		if (REPAIR_NOW && medium_conflicts (small_powers)) {
+			work_on_queue ();
+			semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH], semis_locked_list);
+			score1.score_it (&net_powers[SEARCH_DEPTH]);
+		}
+
 // Every so often check for conflicts in the medium powers.  With locking this creates a new set of locked-in small primes,
 // and prior to doing this we have an opportunity to work on small primes that have been locked for a while.
 
@@ -3451,6 +3778,7 @@ int search_state::wac_a_mole (
 // Here we implement the first better of FIRST_BEST_TRIALS.
 
 		adjusted_score1 = score1.get_score () + semis_changed;
+		if (CONFLICT_WEIGHT) adjusted_score1 += CONFLICT_WEIGHT * medium_conflicts (small_powers);
 		for (pass = 0; ; pass++) {
 			ID	p;
 			int	old_power, more_power, new_power, use_it;
@@ -3513,6 +3841,13 @@ int search_state::wac_a_mole (
 			semis_changed = work_on_semis (trial_small_powers, &trial_net_powers, semis_locked_list);
 			score2.score_it (&trial_net_powers);
 			adjusted_score2 = score2.get_score () + semis_changed;
+			if (CONFLICT_WEIGHT) {	// The trial's powers: p changed, and the semis work_on_semis changed
+				unsigned char trial_powers[NUM_SMALL_PRIMES];
+				memcpy (trial_powers, small_powers, WAC_A_MOLE_LIMIT);
+				memcpy (trial_powers+WAC_A_MOLE_LIMIT, trial_small_powers+WAC_A_MOLE_LIMIT, NUM_SEMI_SMALL_PRIMES);
+				trial_powers[p] = (unsigned char) new_power;
+				adjusted_score2 += CONFLICT_WEIGHT * medium_conflicts (trial_powers);
+			}
 			if (MUST_FIX_SELF) {
 				if (trial_net_powers.get (p) != 0) adjusted_score2 += 177;
 			} else {
@@ -3685,6 +4020,11 @@ int __cdecl main (int argc, char *argv[])
 		}
 	}
 	PRUNE_STATS = IniGetInt (INI_FILE, "PruneStats", 0);
+	MEDIUM_COUNTS = IniGetInt (INI_FILE, "MediumCounts", 0);
+	MEDIUM_COUNTS_CHECK = IniGetInt (INI_FILE, "MediumCountsCheck", 0);
+	CONFLICT_WEIGHT = IniGetInt (INI_FILE, "ConflictWeight", 0);
+	REPAIR_NOW = IniGetInt (INI_FILE, "RepairNow", 0);
+	if (CONFLICT_WEIGHT || REPAIR_NOW) MEDIUM_COUNTS = 1;
 	CONTINUE_AFTER_BALANCE = IniGetInt (INI_FILE, "ContinueAfterBalance", 0);
 	SEMI_SETTLE_COUNT = IniGetInt (INI_FILE, "SemiSettleCount", SEMI_SETTLE_COUNT);
 	SETTLE_COUNT = IniGetInt (INI_FILE, "SettleCount", SETTLE_COUNT);
@@ -3970,7 +4310,11 @@ void printSearchSummary (
 		unsigned long long t = after.traverse_ticks - before.traverse_ticks, l = after.leaf_ticks - before.leaf_ticks;
 		std::ostringstream pct;
 		pct << std::fixed << std::setprecision (1) << (t + l ? 100.0 * t / (t + l) : 0.0);
-		std::cout << "; tree walk " << pct.str () << "% of CPU (" << t / 1000000 << "M ticks), leaves " << l / 1000000 << "M ticks\n" << std::flush;
+		unsigned long long w = after.woq_ticks - before.woq_ticks;
+		std::ostringstream wpct;
+		wpct << std::fixed << std::setprecision (1) << (l ? 100.0 * w / l : 0.0);
+		std::cout << "; tree walk " << pct.str () << "% of CPU (" << t / 1000000 << "M ticks), leaves " << l / 1000000 << "M ticks"
+			  << " (medium-prime checks " << wpct.str () << "%)\n" << std::flush;
 	}
 }
 
@@ -4770,6 +5114,7 @@ void commit_stats (
 	for (int d = 0; d <= MAX_SEARCH_DEPTH; d++) st.tested[d] += u.tested[d], st.kept[d] += u.kept[d];
 	st.traverse_ticks += u.traverse_ticks;
 	st.leaf_ticks += u.leaf_ticks;
+	st.woq_ticks += u.woq_ticks;
 	st.rebalanced += u.rebalanced;
 	st.rebalance_repeats += u.rebalance_repeats;
 	st.rebalance_winners += u.rebalance_winners;
