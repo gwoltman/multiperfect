@@ -139,6 +139,13 @@ medium primes out of balance to each first-better-of trial's score (and costs ab
 time), and `RepairNow=1` repairs a medium conflict right after the step that created it
 rather than at the next `ConflictCheckCount` check.
 
+`HistogramFile=<file>` appends, after each 2^k, a block starting `2^k effective E samples S`
+(S = medium-prime checks sampled, one in four), then `M p n1 n2` for each medium prime p
+generated at least once in n1 samples (at least twice in n2), `H p c0 c1 ...` the number of
+samples in which small prime p had power 0, 1, ... (the last of 64 bins counts 63 and
+higher), and `T p c0 c1 ...` the powers wac-a-mole tried for wac-a-mole prime p. It costs
+about 2% CPU, does not change the search, and gives the same file for any number of threads.
+
 LeafLog, NearMissLog and DataLog also work with `-r`.
 
 `ContinueAfterBalance=N` (default 0): when wac-a-mole balances the middle primes

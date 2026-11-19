@@ -260,6 +260,9 @@ int	REPAIR_NOW = 0;
 // ConflictStats=1 (needs Threads=1): follow every medium conflict wac-a-mole creates and how it ends, and whether each
 // first-better-of trial creates one; print a summary with each stats line.  Does not change the search.
 int	CONFLICT_STATS = 0;
+// HistogramFile=<file> (needs MediumCounts=1): append, after each 2^k, how often each medium prime was generated, how
+// often each small prime held each power, and the powers wac-a-mole tried for each wac-a-mole prime (sampled; cheap).
+char	HISTOGRAM_FILE[260] = {0};
 static thread_local bool medium_counts_valid = false;	// Cleared when medium_powers_above_one is reset or changed outside work_on_queue
 static inline void invalidate_medium_counts () { medium_counts_valid = false; }
 // ContinueAfterBalance=N: after wac-a-mole balances the middle primes without making an MPFN, kick k random wac-a-mole
@@ -1574,6 +1577,7 @@ public:
 		memset (small_powers, 0, sizeof (small_powers));	// Clear the small powers
 		medium_powers_above_one.clear();			// Clear the medium powers
 		invalidate_medium_counts ();
+		hist_checks = 0;
 		work_on_queue ();					// Do the initial medium power conflict check (prior to testing heuristics)
 	}
 
@@ -1626,6 +1630,7 @@ public:
 	int	deficit ();
 	void dump_state (std::ostream &os, int result, score_and_select &score, int semis_out);
 	int	woq_changes = 0;			// Medium-prime power changes made by work_on_queue
+	unsigned int hist_checks = 0;			// HistogramFile: periodic medium checks in this leaf
 	int	max_above_one = 0;			// Most medium primes at a power above one at once
 	int	revisits = 0, stays = 0, distinct = 0;	// Steps that returned to an earlier state, stayed put, were new
 	uint64_t last_state_hash = 0;
@@ -2272,6 +2277,65 @@ struct medium_tracker {
 };
 static thread_local medium_tracker medium_track;
 
+// HistogramFile: per-thread counts, added to the totals when a thread finishes a unit of work; written after each 2^k
+#define HIST_POWERS 64
+struct histogram_data {
+	long long samples;				// Medium checks sampled (one in four, counted per leaf so threads do not matter)
+	long long gen1[MAX_PRIME_DATABASE_SIZE];	// ... in which the medium prime was generated at least once
+	long long gen2[MAX_PRIME_DATABASE_SIZE];	// ... at least twice
+	long long held[NUM_SMALL_PRIMES][HIST_POWERS];	// ... in which the small prime had this power (the last bin: or more)
+	long long tried[NUM_SMALL_PRIMES][HIST_POWERS];	// Powers wac-a-mole tried for a wac-a-mole prime (every try)
+	void add (const histogram_data &o) {
+		samples += o.samples;
+		for (int i = 0; i < MAX_PRIME_DATABASE_SIZE; i++) gen1[i] += o.gen1[i], gen2[i] += o.gen2[i];
+		for (int i = 0; i < NUM_SMALL_PRIMES; i++)
+			for (int j = 0; j < HIST_POWERS; j++) held[i][j] += o.held[i][j], tried[i][j] += o.tried[i][j];
+	}
+};
+static thread_local std::unique_ptr<histogram_data> hist_local;
+static histogram_data *hist_total = NULL;
+static std::mutex hist_lock;
+static inline histogram_data &hist_mine () {
+	if (!hist_local) hist_local.reset (new histogram_data ());
+	return (*hist_local);
+}
+// Add this thread's counts to the totals and clear them
+static void hist_commit () {
+	if (!HISTOGRAM_FILE[0] || !hist_local) return;
+	std::lock_guard<std::mutex> g (hist_lock);
+	if (hist_total == NULL) hist_total = new histogram_data ();
+	hist_total->add (*hist_local);
+	memset (hist_local.get (), 0, sizeof (histogram_data));
+}
+static inline void hist_tried (ID p, int power) {
+	if (HISTOGRAM_FILE[0]) hist_mine ().tried[p][power < HIST_POWERS ? power : HIST_POWERS-1]++;
+}
+// Append the totals for 2^k to the file and clear them
+static void hist_write (int two_power, int effective_power) {
+	if (!HISTOGRAM_FILE[0]) return;
+	hist_commit ();
+	if (hist_total == NULL) return;
+	histogram_data &h = *hist_total;
+	FILE *f = fopen (HISTOGRAM_FILE, "a");
+	if (f == NULL) { std::cout << "Cannot open " << HISTOGRAM_FILE << '\n'; return; }
+	fprintf (f, "2^%d effective %d samples %lld\n", two_power, effective_power, h.samples);
+	for (int i = 0; i < MAX_PRIME_DATABASE_SIZE; i++)
+		if (h.gen1[i]) fprintf (f, "M %s %lld %lld\n", prime_database.get_prime_string ((ID) i), h.gen1[i], h.gen2[i]);
+	for (int i = 0; i < NUM_SMALL_PRIMES; i++) {
+		for (int kind = 0; kind < 2; kind++) {
+			long long *row = kind ? h.tried[i] : h.held[i];
+			int	last = -1;
+			for (int j = 0; j < HIST_POWERS; j++) if (row[j]) last = j;
+			if (last < 0) continue;
+			fprintf (f, "%c %s", kind ? 'T' : 'H', prime_database.get_prime_string ((ID) i));
+			for (int j = 0; j <= last; j++) fprintf (f, " %lld", row[j]);
+			fprintf (f, "\n");
+		}
+	}
+	fclose (f);
+	memset (hist_total, 0, sizeof (histogram_data));
+}
+
 // ConflictStats=1 (one thread): what happens to the medium conflicts wac-a-mole creates
 struct conflict_statistics {
 	long long steps = 0;			// wac-a-mole steps
@@ -2677,6 +2741,25 @@ void search_state::work_on_queue_tracked (
 
 	medium_sync (small_powers);
 	cstats_after_check = true;
+	if (HISTOGRAM_FILE[0] && count_in_stats && (++hist_checks & 3) == 0) {
+		histogram_data &h = hist_mine ();
+		h.samples++;
+		// The mediums generated at least once, 16 counts at a time
+		int	i = NUM_SMALL_PRIMES & ~15;
+		for ( ; i + 16 <= MAX_PRIME_DATABASE_SIZE; i += 16) {
+			uint32_t mask = (uint32_t) _mm256_movemask_epi8 (_mm256_cmpgt_epi16 (_mm256_loadu_si256 ((const __m256i *) (T.count + i)), _mm256_setzero_si256 ()));
+			for ( ; mask; mask &= mask - 1) {
+				int	j = i + (int) (_tzcnt_u32 (mask) >> 1);
+				mask &= mask - 1;		// (two mask bits per 16-bit count)
+				if (j < NUM_SMALL_PRIMES) continue;
+				h.gen1[j]++;
+				h.gen2[j] += T.count[j] > 1;
+			}
+		}
+		for ( ; i < MAX_PRIME_DATABASE_SIZE; i++)
+			if (T.count[i] > 0 && i >= NUM_SMALL_PRIMES) { h.gen1[i]++; h.gen2[i] += T.count[i] > 1; }
+		for (i = SEARCH_DEPTH+1; i < NUM_SMALL_PRIMES; i++) h.held[i][small_powers[i] < HIST_POWERS ? small_powers[i] : HIST_POWERS-1]++;
+	}
 
 	if (MEDIUM_COUNTS_CHECK) {	// Compare with a full rebuild
 		medium_power_counts &fresh = medium_power_scratch;
@@ -3887,6 +3970,7 @@ int search_state::wac_a_mole (
 				continue;
 			}
 			if (!perturbed && new_power > 0) new_power = self_feed_power (p, old_power, new_power);
+			hist_tried (p, new_power);
 
 			// A move past the chain database (usually after a kick raised p) is skipped rather than ending the run
 			sigma_chain *new_sc = new_power ? prime_database.carefully_get_sigma_chain (p, new_power) : NULL;
@@ -3947,6 +4031,7 @@ int search_state::wac_a_mole (
 				else continue;
 			}
 			if (!perturbed && new_power > 0) new_power = self_feed_power (p, old_power, new_power);
+			hist_tried (p, new_power);
 
 // Create a trial small_powers and net_powers for us to evaluate
 
@@ -4173,6 +4258,8 @@ int __cdecl main (int argc, char *argv[])
 	CONFLICT_WEIGHT = IniGetInt (INI_FILE, "ConflictWeight", 0);
 	REPAIR_NOW = IniGetInt (INI_FILE, "RepairNow", 0);
 	CONFLICT_STATS = IniGetInt (INI_FILE, "ConflictStats", 0);
+	IniGetString (INI_FILE, "HistogramFile", HISTOGRAM_FILE, sizeof (HISTOGRAM_FILE), "");
+	if (HISTOGRAM_FILE[0] && !MEDIUM_COUNTS) { std::cout << "HistogramFile needs MediumCounts=1\n"; return (1); }
 	if (CONFLICT_WEIGHT || REPAIR_NOW || CONFLICT_STATS) MEDIUM_COUNTS = 1;
 	CONTINUE_AFTER_BALANCE = IniGetInt (INI_FILE, "ContinueAfterBalance", 0);
 	SEMI_SETTLE_COUNT = IniGetInt (INI_FILE, "SemiSettleCount", SEMI_SETTLE_COUNT);
@@ -4412,6 +4499,10 @@ int __cdecl main (int argc, char *argv[])
 				search_stats before = main_context.stats;
 				searchForMpfn (i);
 				printSearchSummary ("2^" + std::to_string (i), before, main_context.stats);
+				if (HISTOGRAM_FILE[0]) {
+					sigma_chain *sc2 = sigma_chain_database.carefully_get_sigma_chain (0, i);
+					hist_write (i, sc2 ? - sc2->get_small_powers()->get2() : 0);
+				}
 				continue;
 			}
 
@@ -5307,6 +5398,7 @@ void search_state::run_subtree (
 	unit->near_miss = near_miss.str ();
 	unit->data_log = data_log.str ();
 	unit->stats = context.stats;
+	hist_commit ();
 	thread_out = &std::cout;
 	ctx = NULL;
 }
