@@ -541,6 +541,16 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     (479, 40 seeds): old 0.208, guard 0/1/2 0.204/0.204/0.203, no kicks 0.009; also skipping kicks on over-supplied
     primes (net < 0, dropped) 0.145. All 2587 below effective 213 (24 seeds): old 0.860, guard 0/1/2 0.860/0.861/
     0.860. So the ratchet is what helps and the wrap did no measurable harm; the guard only stops the overflow. Other net counts could in principle overflow the same way (not checked).
+  * Other net counts did overflow (Nov 20, 2026; found in the HistogramFile net histograms: below effective 213 the
+    4- and 5-bit fields of 79..199 held counts at both field limits with empty bins between). Swapping the kicked
+    prime's chain changes other primes' nets too. PerturbateGuard now checks every field the chain swap changes
+    (AVX2 compare of the two chains' wide copies). 2^218 at depth 6: 6193 of 233M kicks guarded (2.6% of leaves),
+    balanced share unchanged (9.48%), leaf time +5.3% (a full 168-field check was +24%). With kicks every 10 at 2^290:
+    58929 of 657M guarded (~10% of leaves). Whole-database refind, 8 seeds, kicks every 10 at every 2^k
+    (PerturbateLowLimit=1000) vs default: old binary 2^200-299 -3.0, 2^300+ -7.3 points; new -3.0/-8.5. So the
+    harm from kicks at large 2^k is real, not the overflow. Ordinary moves also overflow, rarely (OverflowCheck=1:
+    356 of 2.1G moves at 2^218, 9095 of 5.9G at 2^290 with kicks every 10); not guarded (a check on every move
+    costs ~30%).
   * Left: the ~18 MPFNs above 2^250 not found in 40 x 30000 steps, and the ~100 below 2^100 still never found at
     N=5 (many share their leaf with another MPFN that wins).
 

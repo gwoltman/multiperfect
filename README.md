@@ -108,9 +108,13 @@ small 2^k: whole-database refind recall rises 3-5 points at depths 5-8 (at depth
 passes fall from 299 to 61) at no extra CPU. Above that they do not help, even late in a run (`PerturbateAfter=S`
 holds kicks off for a run's first S steps), so they are off there. `PerturbateAmount=a` (default 3; negative means a
 random 1..|a|) sets the size of a kick; no other size did better. A kick ignores the prime's own net count, and the
-next kick often picks the same prime again; `PerturbateGuard` (default 1) skips a kick that would push that count out
-of its bit field (163..199 hold only -7..8, and an overflow sent them to powers 15-19); 2 shrinks such a kick to the
-largest that fits instead; 0 is the old behavior. Recall is the same either way.
+next kick often picks the same prime again; `PerturbateGuard` (default 1) skips a kick that would push any prime's
+net count out of its bit field (the kicked prime's own, or one its new sigma chain changes: 79..199 hold only -15..16
+or -7..8, and an overflow sent them to powers 15-19); 2 shrinks such a kick to the largest that fits instead; 0 is the
+old behavior. Recall is the same either way; the check costs about 5% of leaf time where kicks are on. It is skipped
+for about 1 kick in 40,000. `OverflowCheck=1` (a diagnostic, about 30% slower) also counts the ordinary wac-a-mole
+moves that overflow a field, which are not guarded: about 1 in 6 million below effective 2^213, 1 in 600,000 at 2^290.
+With `PruneStats=1` the summary reports the kicks made, wanted and guarded.
 
 `ZPrune1=c1` … `ZPruneN=cN` (percent) set the pruning, a sum-of-z²
 cut: a node at depth d is kept when Σz² over the search primes up to d is at

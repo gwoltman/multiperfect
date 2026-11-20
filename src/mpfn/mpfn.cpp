@@ -298,6 +298,7 @@ int	PERTURBATE_LOW_LIMIT = 213;
 int	PERTURBATE_AFTER = 0;
 int	UNIT_WINDOW = 256;			// UnitWindow=n: Threads lists at most n * Threads subtrees ahead of the output
 int	PERTURBATE_GUARD = 1;			// PerturbateGuard: a kick that would overflow a net count: 0 = do it anyway, 1 = skip it, 2 = shrink it to fit
+int	OVERFLOW_CHECK = 0;			// OverflowCheck=1: count wac-a-mole moves (not kicks) that overflow a packed net field (diagnostic, slower)
 int	PERTURBATE_AMOUNT = 3;			// PerturbateAmount=a: a kick adds a powers (negative: a random 1..-a)
 int	FIRST_BEST_TRIALS = 3;
 int	SEARCH_LOOPS = 1;
@@ -906,6 +907,11 @@ struct search_stats {
 	long long pack_corrected = 0;		// ... that needed a correction to fit the packed fields
 	long long pack_corrections = 0;		// ... corrections made
 	long long pack_skipped = 0;		// ... leaves skipped (a search prime did not fit, a chain was missing, or no settling)
+	long long kicks = 0;			// Kicks wanted (a kick's turn came; never reset)
+	long long kicks_guarded = 0;		// ... skipped or shrunk because some net field would overflow
+	long long kicks_done = 0;		// ... made
+	long long moves_checked = 0;		// OverflowCheck=1: wac-a-mole moves checked
+	long long moves_overflowed = 0;		// ... that overflowed a packed net field
 	long long rebalanced = 0;		// ContinueAfterBalance: new balanced states found after the first (never reset)
 	long long rebalance_repeats = 0;	// ... balanced states already seen at this leaf
 	long long rebalance_winners = 0;	// ... MPFNs found from them
@@ -1601,13 +1607,46 @@ public:
 	int self_feed_power (ID p, int old_power, int new_power);
 	// A kick raises p by a instead of by its net count; it returns the size of the kick, 0 for none.  The new power needs
 	// a chain.  The next kick often picks the same prime (0->3->6->9), and 163..199 hold their net count in only 4 bits
-	// (-7..8), so -9 wrapped to +7 and sent p to powers 15-19.  PerturbateGuard 1 (default) skips a kick that would push
-	// the net count out of p's bit field, 2 instead shrinks it to the largest that fits, 0 does neither (the old behavior).
-	int kick_size (ID p, int net, int old_power, int a)
-		{ int floor = -small_prime_fields[p].zero;
-		  if (PERTURBATE_GUARD && net - a < floor) { if (PERTURBATE_GUARD == 1) return (0); a = net - floor; }
-		  if (a <= 0 || prime_database.carefully_get_sigma_chain (p, old_power + a) == NULL) return (0);
-		  return (a); }
+	// (-7..8), so -9 wrapped to +7 and sent p to powers 15-19.  Swapping p's chain also changes the other primes' nets,
+	// which wrapped the same way (79..199 below effective 2^213, where kicks are frequent).  PerturbateGuard 1 (default)
+	// skips a kick that would push any net out of its bit field, 2 instead shrinks it to the largest that fits, 0 does
+	// neither (the old behavior).
+	int kick_size (ID p, int old_power, int a, const small_prime_powers &net)
+		{ ctx->stats.kicks++;
+		  sigma_chain *old_sc = old_power ? sigma_chain_database.get_sigma_chain (p, old_power) : NULL;
+		  for ( ; a > 0; a--) {
+			sigma_chain *new_sc = prime_database.carefully_get_sigma_chain (p, old_power + a);
+			if (new_sc == NULL) return (0);
+			if (!PERTURBATE_GUARD || chain_swap_fits (net, old_sc, new_sc)) { ctx->stats.kicks_done++; return (a); }
+			if (PERTURBATE_GUARD == 1) { ctx->stats.kicks_guarded++; return (0); }
+			if (a == 1) ctx->stats.kicks_guarded++;
+		  }
+		  return (0); }
+	// Do the nets fit their packed fields after replacing chain old_sc (or none) by new_sc (or none)?  A chain's packed
+	// fields hold raw deltas (not excess notation), so read its exact values from its wide copy.
+	// Only the primes whose chain values differ are looked at (an AVX2 compare finds them).
+	static bool chain_swap_fits (const small_prime_powers &net, sigma_chain *old_sc, sigma_chain *new_sc)
+		{ static const wide_powers zero_wide = {};
+		  small_prime_powers &n = const_cast<small_prime_powers &> (net);
+		  const wide_powers *o = old_sc ? old_sc->get_wide () : &zero_wide, *w = new_sc ? new_sc->get_wide () : &zero_wide;
+		  auto check = [&] (ID q) { return fits_packed (q, n.get (q) + w->get (q) - o->get (q)); };
+		  uint32_t m = ~(uint32_t) _mm256_movemask_epi8 (_mm256_cmpeq_epi16 (_mm256_loadu_si256 ((const __m256i *) o->w16),
+										   _mm256_loadu_si256 ((const __m256i *) w->w16)));
+		  for (m &= 0x55555555; m; m &= m - 1) if (!check ((ID) (_tzcnt_u32 (m) / 2))) return (false);
+		  for (int i = 0; i < WIDE8; i += 32) {
+			m = ~(uint32_t) _mm256_movemask_epi8 (_mm256_cmpeq_epi8 (_mm256_loadu_si256 ((const __m256i *) (o->w8 + i)),
+										 _mm256_loadu_si256 ((const __m256i *) (w->w8 + i))));
+			for ( ; m; m &= m - 1) {
+				int q = WIDE16 + i + (int) _tzcnt_u32 (m);
+				if (q < NUM_SMALL_PRIMES && !check ((ID) q)) return (false);
+			}
+		  }
+		  return (true); }
+	void check_move (ID p, int old_power, int new_power, const small_prime_powers &net)
+		{ ctx->stats.moves_checked++;
+		  sigma_chain *o = old_power ? sigma_chain_database.get_sigma_chain (p, old_power) : NULL;
+		  sigma_chain *n = new_power ? prime_database.carefully_get_sigma_chain (p, new_power) : NULL;
+		  if (!chain_swap_fits (net, o, n)) ctx->stats.moves_overflowed++; }
 	int kick_amount () { return (PERTURBATE_AMOUNT > 0 ? PERTURBATE_AMOUNT : 1 + (int) ctx->rs.next255 () % -PERTURBATE_AMOUNT); }
 
 #if NUM_SEMI_SMALL_PRIMES > 0
@@ -4216,7 +4255,7 @@ int search_state::wac_a_mole (
 			// Introduce a random perturbation.  This might knock us out of a loop and perhaps set us on course to find a real solution.
 			if (--perturbate_count == 0) {
 				int a = kick_amount ();
-				a = kick_size (p, more_power, old_power, a);
+				a = kick_size (p, old_power, a, net_powers[SEARCH_DEPTH]);
 				if (a) { more_power = a; perturbed = true; }
 				perturbate_count = perturbate;
 			}
@@ -4235,6 +4274,7 @@ int search_state::wac_a_mole (
 			// A move past the chain database (usually after a kick raised p) is skipped rather than ending the run
 			sigma_chain *new_sc = new_power ? prime_database.carefully_get_sigma_chain (p, new_power) : NULL;
 			if (new_power && new_sc == NULL) continue;
+			if (OVERFLOW_CHECK && !perturbed) check_move (p, old_power, new_power, net_powers[SEARCH_DEPTH]);
 			if (old_power) {
 				sc = sigma_chain_database.get_sigma_chain (p, old_power);
 				net_powers[SEARCH_DEPTH].sub (sc->get_small_powers ());
@@ -4277,7 +4317,7 @@ int search_state::wac_a_mole (
 			bool	perturbed = false;
 			if (--perturbate_count == 0) {
 				int a = kick_amount ();
-				a = kick_size (p, more_power, old_power, a);
+				a = kick_size (p, old_power, a, net_powers[SEARCH_DEPTH]);
 				if (a) { more_power = a; perturbed = true; }
 				perturbate_count = perturbate;
 			}
@@ -4312,6 +4352,7 @@ int search_state::wac_a_mole (
 				}
 				trial_net_powers.add (src_net_powers, sc->get_small_powers ());
 			}
+			if (OVERFLOW_CHECK && !perturbed) check_move (p, old_power, new_power, net_powers[SEARCH_DEPTH]);
 
 			// Score the changed power.  Negatively adjust the score if the next fix would undo the power change we just made.
 			semis_changed = work_on_semis (trial_small_powers, &trial_net_powers, semis_locked_list);
@@ -4539,6 +4580,7 @@ int __cdecl main (int argc, char *argv[])
 	if (UNIT_WINDOW < 1) UNIT_WINDOW = 1;
 	PERTURBATE_AMOUNT = IniGetInt (INI_FILE, "PerturbateAmount", 3);
 	PERTURBATE_GUARD = IniGetInt (INI_FILE, "PerturbateGuard", 1);
+	OVERFLOW_CHECK = IniGetInt (INI_FILE, "OverflowCheck", 0);
 	FIRST_BEST_TRIALS = IniGetInt (INI_FILE, "FirstBestTrials", 3);
 	MAX_WORSE_SCORE = IniGetInt (INI_FILE, "MaxWorseScore", 10);
 	MUST_FIX_SELF = IniGetInt (INI_FILE, "MustFixSelf", 0);
@@ -4827,6 +4869,11 @@ void printSearchSummary (
 			std::cout << "; packed " << after.pack_leaves - before.pack_leaves << " leaves, " << after.pack_corrected - before.pack_corrected
 				  << " corrected (" << after.pack_corrections - before.pack_corrections << " corrections), "
 				  << after.pack_skipped - before.pack_skipped << " skipped";
+		if (after.kicks != before.kicks)
+			std::cout << "; kicks " << after.kicks_done - before.kicks_done << " of " << after.kicks - before.kicks
+				  << " (" << after.kicks_guarded - before.kicks_guarded << " guarded)";
+		if (OVERFLOW_CHECK)
+			std::cout << "; overflowing moves " << after.moves_overflowed - before.moves_overflowed << " of " << after.moves_checked - before.moves_checked;
 		std::cout << '\n' << std::flush;
 	}
 }
@@ -5662,6 +5709,11 @@ void commit_stats (
 	st.pack_corrected += u.pack_corrected;
 	st.pack_corrections += u.pack_corrections;
 	st.pack_skipped += u.pack_skipped;
+	st.kicks += u.kicks;
+	st.kicks_guarded += u.kicks_guarded;
+	st.kicks_done += u.kicks_done;
+	st.moves_checked += u.moves_checked;
+	st.moves_overflowed += u.moves_overflowed;
 	st.rebalanced += u.rebalanced;
 	st.rebalance_repeats += u.rebalance_repeats;
 	st.rebalance_winners += u.rebalance_winners;
