@@ -289,12 +289,12 @@ int	SETTLE_COUNT = 300;
 int	BIG_SETTLE_COUNT = 20;
 int	CONFLICT_CHECK_COUNT = 30;
 int	PERTURBATE = 0x3FFF;
-// PerturbateLow=N (default 10, 0 = off): below effective 2^PerturbateLowLimit (default 213, i.e. 2^250; the effective
+// PerturbateLow=N (default 13, 0 = off): below effective 2^PerturbateLowLimit (default 180; the effective
 // power of 2 is what is left to generate after 2's sigma chain) use Perturbate=N.  Frequent forced kicks free hard MPFNs
 // at small 2^k (trapped near another balanced state) but slightly hurt the common ones at large 2^k (docs/PLAN.md).
 // PerturbateAfter=S: no kicks during a wac-a-mole run's first S steps.
-int	PERTURBATE_LOW = 10;
-int	PERTURBATE_LOW_LIMIT = 213;
+int	PERTURBATE_LOW = 13;
+int	PERTURBATE_LOW_LIMIT = 180;
 int	PERTURBATE_AFTER = 0;
 int	UNIT_WINDOW = 256;			// UnitWindow=n: Threads lists at most n * Threads subtrees ahead of the output
 int	PERTURBATE_GUARD = 1;			// PerturbateGuard: a kick that would overflow a net count: 0 = do it anyway, 1 = skip it, 2 = shrink it to fit
@@ -4482,12 +4482,12 @@ void search_state::fix_locked_primes (
 
 int __cdecl main (int argc, char *argv[])
 {
-	int	verifying, refinding, charting, effective, misses;
+	int	verifying, refinding, charting, effective, effective_table, misses;
 	int	i, pow2, pow2end, argnum;
 
 // Process the command line
 
-	verifying = refinding = charting = effective = 0;
+	verifying = refinding = charting = effective = effective_table = 0;
 	pow2 = 507;
 	pow2end = 999;
 	argnum = 1;
@@ -4496,6 +4496,7 @@ int __cdecl main (int argc, char *argv[])
 		if (argv[1][1] == 'r') refinding = 1;
 		if (argv[1][1] == 'c') charting = 1;
 		if (argv[1][1] == 'e') effective = 1;
+		if (argv[1][1] == 't') effective_table = 1;
 		argnum++;
 	}
 	if (argc > argnum) pow2 = atoi (argv[argnum++]);
@@ -4573,8 +4574,8 @@ int __cdecl main (int argc, char *argv[])
 	BIG_SETTLE_COUNT = IniGetInt (INI_FILE, "BigSettleCount", BIG_SETTLE_COUNT);
 	CONFLICT_CHECK_COUNT = IniGetInt (INI_FILE, "ConflictCheckCount", CONFLICT_CHECK_COUNT);
 	PERTURBATE = IniGetInt (INI_FILE, "Perturbate", PERTURBATE);
-	PERTURBATE_LOW = IniGetInt (INI_FILE, "PerturbateLow", 10);
-	PERTURBATE_LOW_LIMIT = IniGetInt (INI_FILE, "PerturbateLowLimit", 213);
+	PERTURBATE_LOW = IniGetInt (INI_FILE, "PerturbateLow", 13);
+	PERTURBATE_LOW_LIMIT = IniGetInt (INI_FILE, "PerturbateLowLimit", 180);
 	PERTURBATE_AFTER = IniGetInt (INI_FILE, "PerturbateAfter", 0);
 	UNIT_WINDOW = IniGetInt (INI_FILE, "UnitWindow", 256);
 	if (UNIT_WINDOW < 1) UNIT_WINDOW = 1;
@@ -4769,7 +4770,12 @@ int __cdecl main (int argc, char *argv[])
 		main_context.data_log = &data_log_file;
 	}
 
-	if (verifying) {
+	if (effective_table) {		// -t: each 2^k's effective power (what is left to generate after 2's sigma chain)
+		for (int k = 1; k <= prime_database.get_sigma_chain_count (0); k++) {
+			sigma_chain *sc = prime_database.carefully_get_sigma_chain (0, k);
+			if (sc) std::cout << "Effective 2^" << k << ' ' << - sc->get_small_powers()->get2() << '\n';
+		}
+	} else if (verifying) {
 		std::cout << "Verifying the mpfn database.\n" << std::flush;
 		verifyMpfnDatabase ();
 	} else if (refinding) {

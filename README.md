@@ -43,6 +43,7 @@ mpfn 61 70        # search starting powers of two 2^61 .. 2^70
 mpfn -e 300 320   # search 2^k whose sigma chain needs 300..320 more twos
 mpfn -v           # verify every MPFN in mpfn.srt
 mpfn -r           # try to re-find every known MPFN (measures search quality)
+mpfn -t           # list each 2^k's effective power
 ```
 
 `SearchDepth` in `mpfn.ini` sets how many primes after 2 are searched exhaustively
@@ -101,12 +102,14 @@ the search-prime terms above. `MoleWeight` defaults to 2 at `SearchDepth` 7 or l
 MPFNs at 2^250..2^300 at depths 5 and 6 and uses slightly less CPU, and to 1 (the original) at depth 8, where 2 is
 slightly worse.
 `Perturbate=N` forces a random overshoot (+3 powers) every N wac-a-mole steps (default 16383, never within
-SettleCount; a kick to a power with no sigma chain is skipped). `PerturbateLow=N` (default 10; 0 turns it off) uses N
-instead below effective power of 2 `PerturbateLowLimit` (default 213, which is 2^250; the effective power is what is
-left to generate after 2's sigma chain). Frequent kicks free MPFNs that wac-a-mole otherwise almost never reaches at
-small 2^k: whole-database refind recall rises 3-5 points at depths 5-8 (at depth 8, MPFNs never re-found in 24
-passes fall from 299 to 61) at no extra CPU. Above that they do not help, even late in a run (`PerturbateAfter=S`
-holds kicks off for a run's first S steps), so they are off there. `PerturbateAmount=a` (default 3; negative means a
+SettleCount; a kick to a power with no sigma chain is skipped). `PerturbateLow=N` (default 13; 0 turns it off) uses N
+instead below effective power of 2 `PerturbateLowLimit` (default 180; the effective power is what is left to generate
+after 2's sigma chain). Frequent kicks free MPFNs that wac-a-mole otherwise almost never reaches at small 2^k:
+refind recall at depth 6 (kicks every 10 against none, by effective power) rises 1-2 points at 60-79, 3-9 points at
+80-179, is unchanged at 180-189, and falls 2-5 points at 190-212 and 7-10 points above 230. The best interval is 5
+below about 150 and 13 at 150-179; above 180 every interval from 5 to 200 is no better than none, and the frequent
+ones are much worse. So kicks are on below effective 180 only (they were on below 213 until Nov 20, 2026, which
+cost 3-4 points at effective 190-212). `PerturbateAmount=a` (default 3; negative means a
 random 1..|a|) sets the size of a kick; no other size did better. A kick ignores the prime's own net count, and the
 next kick often picks the same prime again; `PerturbateGuard` (default 1) skips a kick that would push any prime's
 net count out of its bit field (the kicked prime's own, or one its new sigma chain changes: 79..199 hold only -15..16

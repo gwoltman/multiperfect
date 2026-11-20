@@ -551,6 +551,15 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     harm from kicks at large 2^k is real, not the overflow. Ordinary moves also overflow, rarely (OverflowCheck=1:
     356 of 2.1G moves at 2^218, 9095 of 5.9G at 2^290 with kicks every 10); not guarded (a check on every move
     costs ~30%).
+  * Retuned by effective power (Nov 20, 2026; `mpfn -t` lists each 2^k's effective power). Whole-database refind,
+    depth 6, 64 seeds, paired by seed. Kicks every 10 vs none, effective bands of 5: +0 below 30, +0.5..+1.9 at 55-74,
+    +2.6..+9.3 at 75-179, -0.1 at 180-184, -2.2..-5.0 at 190-214, -6..-12 above 220. Interval grid 5/7/10/13/16/20/25/
+    50/100/200 (bands of 10): below 150 more frequent is better (5 beats 10 by 0.3-0.9); at 150-179 13 is best (+5.2,
+    +3.8, +4.5 vs +5.2, +3.7, +3.9 for 10); at 180-209 all within noise of none; from 210 every interval hurts, less
+    the rarer it is (200: -0.1..-0.9). New defaults PerturbateLow=13, PerturbateLowLimit=180. Against the old 10/213:
+    190-199 +3.1, 200-209 +3.9, 210-219 +1.1 (only 210-212 changed), 170-179 +0.6, 90-149 -0.1..-0.5. A schedule (5
+    below 150, 13 at 150-179) would gain those back but the searches now run at effective 190 and up, where kicks
+    are off.
   * Left: the ~18 MPFNs above 2^250 not found in 40 x 30000 steps, and the ~100 below 2^100 still never found at
     N=5 (many share their leaf with another MPFN that wins).
 
