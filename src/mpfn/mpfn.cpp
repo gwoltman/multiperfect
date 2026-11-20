@@ -2422,12 +2422,14 @@ struct histogram_data {
 	long long held[NUM_SMALL_PRIMES][HIST_POWERS];	// ... in which the small prime had this power (the last bin: or more)
 	long long tried[NUM_SMALL_PRIMES][HIST_POWERS];	// Powers wac-a-mole tried for a wac-a-mole prime (every try)
 	long long net_samples[2];			// Net-power samples: at wac-a-mole's start, and every NetHistogramEvery steps
-	long long nets[2][NUM_SMALL_PRIMES][128];	// ... how often each prime's net was v (bin v + 64, clamped)
+	long long nets[2][NUM_SMALL_PRIMES][128];	// ... how often each prime's net was v (bin v + 64, clamped); unused for 2 and 3
+	long long wide_nets[2][2][4096];		// ... for 2 and 3, whose 12-bit fields hold much larger nets (bin v + 2048, clamped)
 	void add (const histogram_data &o) {
 		samples += o.samples;
 		for (int k = 0; k < 2; k++) {
 			net_samples[k] += o.net_samples[k];
 			for (int i = 0; i < NUM_SMALL_PRIMES; i++) for (int j = 0; j < 128; j++) nets[k][i][j] += o.nets[k][i][j];
+			for (int i = 0; i < 2; i++) for (int j = 0; j < 4096; j++) wide_nets[k][i][j] += o.wide_nets[k][i][j];
 		}
 		for (int i = 0; i < MAX_PRIME_DATABASE_SIZE; i++) gen1[i] += o.gen1[i], gen2[i] += o.gen2[i];
 		for (int i = 0; i < NUM_SMALL_PRIMES; i++)
@@ -2453,7 +2455,11 @@ static void hist_commit () {
 static void hist_nets (int kind, small_prime_powers &net) {
 	histogram_data &h = hist_mine ();
 	h.net_samples[kind]++;
-	for (ID p = 0; p < NUM_SMALL_PRIMES; p++) {
+	for (ID p = 0; p < 2; p++) {
+		int v = net.get (p) + 2048;
+		h.wide_nets[kind][p][v < 0 ? 0 : v > 4095 ? 4095 : v]++;
+	}
+	for (ID p = 2; p < NUM_SMALL_PRIMES; p++) {
 		int v = net.get (p) + 64;
 		h.nets[kind][p][v < 0 ? 0 : v > 127 ? 127 : v]++;
 	}
@@ -2486,11 +2492,12 @@ static void hist_write (int two_power, int effective_power) {
 	// Net powers: "NS p v c c ..." (at wac-a-mole's start) and "NW p v c c ..." (during it): counts of nets v, v+1, ...
 	for (int kind = 0; kind < 2; kind++) {
 		for (int i = 0; i < NUM_SMALL_PRIMES; i++) {
-			int	lo = -1, hi = -1;
-			for (int j = 0; j < 128; j++) if (h.nets[kind][i][j]) { if (lo < 0) lo = j; hi = j; }
+			const long long *row = i < 2 ? h.wide_nets[kind][i] : h.nets[kind][i];
+			int	bins = i < 2 ? 4096 : 128, lo = -1, hi = -1;
+			for (int j = 0; j < bins; j++) if (row[j]) { if (lo < 0) lo = j; hi = j; }
 			if (lo < 0) continue;
-			fprintf (f, "%s %s %d", kind ? "NW" : "NS", prime_database.get_prime_string ((ID) i), lo - 64);
-			for (int j = lo; j <= hi; j++) fprintf (f, " %lld", h.nets[kind][i][j]);
+			fprintf (f, "%s %s %d", kind ? "NW" : "NS", prime_database.get_prime_string ((ID) i), lo - bins / 2);
+			for (int j = lo; j <= hi; j++) fprintf (f, " %lld", row[j]);
 			fprintf (f, "\n");
 		}
 	}

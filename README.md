@@ -156,7 +156,7 @@ least twice in n2), `H p c0 c1 ...` the number of samples in which small prime p
 0, 1, ... (the last of 64 bins counts 63 and higher), `T p c0 c1 ...` the powers wac-a-mole
 tried for wac-a-mole prime p, and the small primes' net powers: `NS p v c c ...` at the start
 of wac-a-mole (S0 samples) and `NW p v c c ...` every `NetHistogramEvery` (default 64) steps
-during it (S1 samples), each the counts of nets v, v+1, ... (clamped to -64..63). It costs
+during it (S1 samples), each the counts of nets v, v+1, ... (clamped to -64..63; -2048..2047 for 2 and 3). It costs
 about 2% CPU, does not change the search, and gives the same file for any number of threads.
 
 `UnpackedStart=1` builds each leaf in unpacked net powers (a signed 16-bit lane for 2 and the
