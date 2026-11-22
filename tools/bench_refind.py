@@ -7,7 +7,7 @@ deviation over the seeds.  A single run varies by about +-0.4% just from the
 random seed, so compare settings with several seeds.
 
 Usage:
-  bench_refind.py [--seeds N] [--set Key=Value ...] [--ini FILE] [--bin DIR]
+  bench_refind.py [--seeds N] [--set Key=Value ...] [--ini FILE] [--bin DIR] [--exe mpfn8]
 
 The ini defaults to configs/mpfn.ini; --set adds or overrides settings, for
 example  --set ZPrune6=80 --set Strategy=2.
@@ -54,7 +54,7 @@ def ini_text(base, overrides):
 def run_seed(exe, ini, seed):
     work = Path(tempfile.mkdtemp(prefix="mpfn_bench_"))
     try:
-        for name in ("chains168.db", "subst.db", "mpfn.srt", "heuristics.txt"):
+        for name in ("chains168.db", "chains", "subst.db", "mpfn.srt", "heuristics.txt"):
             shutil.copy(DATA / name, work / name)
         (work / "mpfn.ini").write_text(ini + f"RandomSeed={seed}\n")
         start = time.time()
@@ -84,11 +84,12 @@ def main():
     ap.add_argument("--ini", type=Path, default=ROOT / "configs" / "mpfn.ini")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
     ap.add_argument("--bin", type=Path, default=ROOT / "build" / "Release")
+    ap.add_argument("--exe", default="mpfn", help="program name in --bin (mpfn, mpfn8, mpfn10)")
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
     args = ap.parse_args()
 
     ini = ini_text(args.ini.read_text(), args.set)
-    exe = args.bin.resolve() / ("mpfn" + EXE)
+    exe = args.bin.resolve() / (args.exe + EXE)
     seeds = list(range(args.first_seed, args.first_seed + args.seeds))
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         runs = list(pool.map(lambda s: run_seed(exe, ini, s), seeds))

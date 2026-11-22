@@ -21,16 +21,25 @@ else()
 endif()
 
 # inifiles.c is #included by mpfn.cpp rather than compiled separately.
-add_executable(mpfn src/mpfn/mpfn.cpp src/chainbuild/chainbuild.cpp)
-target_include_directories(mpfn PRIVATE src/mpfn src/chainbuild)
-target_compile_options(mpfn PRIVATE ${MPFN_FLAGS})
-target_compile_definitions(mpfn PRIVATE ${MPFN_DEFS})
-# Link-time optimization (/GL /LTCG, -flto): about 1.2x faster search with MSVC
+# mpfn packs the small primes into 12 64-bit words; mpfn8 and mpfn10 are the same program built for 8 and 10 words
+# (MPFN_WORDS), for small-prime layouts that fit them (Layout= in mpfn.ini).
 include(CheckIPOSupported)
 check_ipo_supported(RESULT MPFN_IPO OUTPUT MPFN_IPO_ERROR)
-if(MPFN_IPO)
-  set_property(TARGET mpfn PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
-endif()
+foreach(words 12 8 10)
+  if(words EQUAL 12)
+    set(t mpfn)
+  else()
+    set(t mpfn${words})
+  endif()
+  add_executable(${t} src/mpfn/mpfn.cpp src/chainbuild/chainbuild.cpp)
+  target_include_directories(${t} PRIVATE src/mpfn src/chainbuild)
+  target_compile_options(${t} PRIVATE ${MPFN_FLAGS})
+  target_compile_definitions(${t} PRIVATE ${MPFN_DEFS} MPFN_WORDS=${words})
+  # Link-time optimization (/GL /LTCG, -flto): about 1.2x faster search with MSVC
+  if(MPFN_IPO)
+    set_property(TARGET ${t} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+  endif()
+endforeach()
 
 # Sigma chain database builder: chains -> massage -> chains.tmp -> massage1 -> chainsNNN.db
 add_executable(massage src/chainbuild/massage.cpp src/chainbuild/chainbuild.cpp)

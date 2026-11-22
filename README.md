@@ -32,6 +32,10 @@ cmake --build build --config Release
 With Visual Studio, run these from a *Developer Command Prompt*. GCC/Clang
 builds are configured but not yet tested.
 
+This builds `mpfn` (small primes packed into 12 64-bit words) and `mpfn8` and `mpfn10`, the
+same program compiled for 8 and 10 words (`MPFN_WORDS`) to run the smaller layouts
+(`Layout=`, below) faster.
+
 ## Running
 
 `mpfn` reads `chains168.db`, `subst.db`, `mpfn.srt` and `mpfn.ini` from the
@@ -44,6 +48,8 @@ mpfn -e 300 320   # search 2^k whose sigma chain needs 300..320 more twos
 mpfn -v           # verify every MPFN in mpfn.srt
 mpfn -r           # try to re-find every known MPFN (measures search quality)
 mpfn -t           # list each 2^k's effective power
+mpfn -L           # print the small-prime layout in use (Layout= file format)
+mpfn -C file      # write the chain database built for the layout (from chains) to file
 ```
 
 `SearchDepth` in `mpfn.ini` sets how many primes after 2 are searched exhaustively
@@ -155,6 +161,27 @@ chains168.db; the result is the same database (every golden case is bit-exact).
 can never conflict: about 2230 medium primes instead of 2958, 34% fewer medium-list
 entries. The rebuild takes about a second; 2^60..2^70 finds the same MPFNs with the same
 statistics, and 2^290 runs at the same speed.
+
+`Layout=<file>` replaces the original layout of the 168 small primes (which primes are
+small, their IDs and their packed bit fields). The file has one line per 64-bit word, `wac`
+or `semi` followed by `prime:bits` fields from bit 0 up (`#` starts a comment). IDs follow
+the fields in order: the first must be 2, IDs 1..SearchDepth are the search primes, the
+`wac` words come first and hold the search and wac-a-mole primes (at most 64), and each
+`semi` word is one block of semi-small primes. Fields are 2..16 bits; a field holding n bits
+counts -(2^(n-1)-1) .. 2^(n-1). Packed add/sub use 64-bit lanes when a field crosses bit 32.
+2..17 may be left positive in an MPFN (the multiplier); every other small prime must be
+zero. The layout may use fewer words than the program was built for (`mpfn8` for 8 words,
+`mpfn10` for 10, `mpfn` for 12). A layout needs `BuildChains=1` or `2` (the chain database
+is built for its small primes) and `UnpackedStart=1` (its fields for 2 and the search
+primes are sized for wac-a-mole, not the search tree), and pruning statistics fitted to its
+chains: `mpfn -C chains_x.db` in a directory holding `chains` and an `mpfn.ini` with the
+`Layout=`, then `tools/heuristic_stats.py --chains chains_x.db --search-primes
+3,5,7,11,13,17,19,23 --fit heuristics_x.txt` (the primes of IDs 1..8) and
+`HeuristicsFile=heuristics_x.txt`. Layout files are in `configs/layouts/`: `layout168.txt`
+is the original layout, `layout8_wac43.txt` an 8-word one that keeps the original 43
+wac-a-mole IDs and re-finds as many known MPFNs as the original at depth 5 (refitted
+statistics), about 5% faster. Choosing the wac-a-mole primes by how often the chains
+generate them (`layout8.txt`, `layout10.txt`) re-finds 3-4 points fewer.
 
 `HistogramFile=<file>` appends, after each 2^k, a block starting
 `2^k effective E samples S net samples S0 S1` (S = medium-prime checks sampled, one in

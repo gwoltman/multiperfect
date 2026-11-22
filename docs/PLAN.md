@@ -565,3 +565,16 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
 
 **Phase 4 — GPU** (experimental)
 * Only after phase 2's dense, map-free state: one warp per walker, chain DB in L2/shared. Search tree branchiness makes this a research item, not a sure win.
+* **Table-driven small-prime layouts (Nov 22, 2026).** `Layout=<file>` sets the small primes, their IDs and bit fields
+  (configs/layouts/); `mpfn8`/`mpfn10` are built for 8/10 words. Refind, depth 5, 4 seeds, BuildChains=1,
+  UnpackedStart=1, LinearPasses=1 (default layout 49.74%):
+  - the original 168 primes in the original order, wide wac fields and 3-bit semis: 49.95% (3-bit semis are fine);
+  - the 33 least-used small primes dropped (made medium): 48.04% with data/heuristics.txt but 50.05% with heuristics
+    refitted for the layout's own chains (`mpfn -C`, `heuristic_stats.py --chains`) - the loss was all extra pruning;
+  - 8 words, original 43 wac-a-mole IDs, 84 most-used semis at 3 bits (layout8_wac43.txt, 127 small primes), refitted:
+    49.74% (2^300+ 8.9% vs 11.4%, within about 2 s.e.), and about 5% faster than the 12-word default;
+  - wac-a-mole primes chosen by usage (chain appearances weighted by held powers: 181, 211, 223, 271, 367, ... in;
+    149, 163, 167, 179, 191, 193 out) with 19 as ID 6 (layout8.txt): 46.32% refitted; layout10.txt 45.88%;
+  - more wac-a-mole primes in the original order (first 51 IDs): 48.27%; the usage-chosen 51 with all 168 primes: 46.3%.
+  So the compact layouts cost nothing, but the wac-a-mole set matters: usage is the wrong criterion. Not yet tested:
+  19 as the 6th search prime at depth 6 with the original wac-a-mole set; timing at depth 6 production settings.

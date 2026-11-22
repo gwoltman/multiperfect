@@ -389,11 +389,11 @@ int	NUM_SCORE_MULTIPLIERS = 0;
 int	SCORE_MULTIPLIERS[MAX_SCORE_MULTIPLIERS];
 int	SCORE_MULTIPLIERS2[MAX_SCORE_MULTIPLIERS];	// "m|m2": the other multiplier of a combined target (0 = none)
 int	SCORE_MTABLE[MAX_SCORE_MULTIPLIERS][MAX_SEARCH_DEPTH+1][2*SCORE_TABLE_HALF];
+extern int small_prime_value[];
 static int multiplier_target (int m, int p)	// The net power of prime ID p (0 = 2, 1 = 3, 2 = 5, ...) multiplier m leaves
 {
-	static const int primes[] = {2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43};
-	int	e = 0;
-	while (m % primes[p] == 0) m /= primes[p], e++;
+	int	q = small_prime_value[p], e = 0;
+	while (m % q == 0) m /= q, e++;
 	return (e);
 }
 static int multiplier_cost (int mi, int p, int net)
@@ -4593,7 +4593,7 @@ void search_state::fix_locked_primes (
 
 int __cdecl main (int argc, char *argv[])
 {
-	int	verifying, refinding, charting, effective, effective_table, print_layout_only, misses;
+	int	verifying, refinding, charting, effective, effective_table, print_layout_only, write_chains = 0, misses;
 	int	i, pow2, pow2end, argnum;
 
 // Process the command line
@@ -4609,6 +4609,7 @@ int __cdecl main (int argc, char *argv[])
 		if (argv[1][1] == 'e') effective = 1;
 		if (argv[1][1] == 't') effective_table = 1;
 		if (argv[1][1] == 'L') print_layout_only = 1;
+		if (argv[1][1] == 'C') write_chains = 1;
 		argnum++;
 	}
 	if (argc > argnum) pow2 = atoi (argv[argnum++]);
@@ -4636,6 +4637,13 @@ int __cdecl main (int argc, char *argv[])
 	if (print_layout_only) {		// -L: print the small-prime layout
 		print_layout (std::cout);
 		return (0);
+	}
+	if (write_chains) {			// -C file: write the chain database built for the layout (from "chains") to file
+		if (argc <= 2 || !text_reader::read_file ("chains", raw_chains)) { std::cout << "usage: mpfn -C file (reads chains)\n"; return (1); }
+		raw_chains.erase (std::remove (raw_chains.begin (), raw_chains.end (), '\r'), raw_chains.end ());
+		std::ofstream out (argv[2], std::ios::binary);
+		out << chainbuild::build_database (raw_chains, 0);
+		return (out ? 0 : 1);
 	}
 	STRATEGY = IniGetInt (INI_FILE, "Strategy", 1);
 	if (STRATEGY < 1 || STRATEGY > 4) {
@@ -4690,6 +4698,11 @@ int __cdecl main (int argc, char *argv[])
 	IniGetString (INI_FILE, "HistogramFile", HISTOGRAM_FILE, sizeof (HISTOGRAM_FILE), "");
 	BUILD_CHAINS = IniGetInt (INI_FILE, "BuildChains", 0);
 	UNPACKED_START = (verifying || charting) ? 0 : IniGetInt (INI_FILE, "UnpackedStart", 0);
+	if (LAYOUT_FILE[0] && !UNPACKED_START && !verifying && !charting && !effective_table) {
+		// A compact layout's fields for 2 and the search primes are sized for wac-a-mole, not for the search tree
+		std::cout << "Layout= needs UnpackedStart=1\n";
+		return (1);
+	}
 	NET_HISTOGRAM_EVERY = IniGetInt (INI_FILE, "NetHistogramEvery", 64);
 	if (NET_HISTOGRAM_EVERY < 1) NET_HISTOGRAM_EVERY = 1;
 	if (HISTOGRAM_FILE[0] && !MEDIUM_COUNTS) { std::cout << "HistogramFile needs MediumCounts=1\n"; return (1); }
@@ -5587,6 +5600,7 @@ void refindMpfnDatabase ()
 // Process a line - it should look like this:
 //	2.36 3.11 5.2 7.8 13.2 17 19.2 31.2 37.2 61 67 73 83 127
 
+		int	refind_search_powers[MAX_SEARCH_DEPTH+1] = {0};	// Layout=: the search primes' powers, by ID
 		for ( ; ; ) {
 			char	*bufp;
 			ID	p;
@@ -5603,12 +5617,25 @@ void refindMpfnDatabase ()
 				} else
 					power = 1;
 
+				if (LAYOUT_FILE[0]) {		// Search primes need not come in prime order: collect them, add them in ID order below
+					p = prime_database.lookup (buf);
+					if (p >= 1 && p <= SEARCH_DEPTH) refind_search_powers[p] = power;
+					continue;
+				}
 				p = prime_database.add (buf);
 				if (p <= SEARCH_DEPTH) {
 					sc = sigma_chain_database.carefully_get_sigma_chain (p, power);
 					if (! (ss.add_next_search_power (sc))) goto pruned;
 					continue;
 				}
+			}
+			if (LAYOUT_FILE[0]) {
+				for (p = 1; p <= SEARCH_DEPTH; p++) {
+					if (refind_search_powers[p] == 0) continue;
+					sc = sigma_chain_database.carefully_get_sigma_chain (p, refind_search_powers[p]);
+					if (! (ss.add_next_search_power (sc))) goto pruned;
+				}
+				p = SEARCH_DEPTH + 1;
 			}
 
 // Finish the search process by seeing if this results in a mpfn

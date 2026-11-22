@@ -14,6 +14,9 @@ If the tables fit the data, z has mean ~0 and spread ~1 in every band of pow2.
 
 Usage: heuristic_stats.py [--depth D] [--by-depth] [--tables FILE]
        heuristic_stats.py --fit data/heuristics.txt      (refit after changing mpfn.db)
+       heuristic_stats.py --chains FILE --search-primes 3,5,7,11,13,19,17,23 --fit FILE
+                         (a small-prime layout other than the original: its chain database, from mpfn -C, and the
+                          primes of IDs 1..8 in the layout)
        heuristic_stats.py --check data/heuristics.txt    (exit 1 if the file is out of date)
 """
 
@@ -30,11 +33,14 @@ SEARCH_PRIMES = [3, 5, 7, 11, 13, 17, 19, 23]          # IDs 1..8 in mpfn
 BANDS = [(5, 49), (50, 99), (100, 124), (125, 149), (150, 199), (200, 299), (300, 10**9)]
 
 
+CHAINS_FILE = ROOT / "data" / "chains168.db"
+
+
 def load_chains():
     """(p, e) -> {q: power of q in sigma(p^e)'s chain} for q in 2..23 (net of p^e itself)."""
     chains = {}
     wanted = {2} | set(SEARCH_PRIMES)
-    for line in open(ROOT / "data" / "chains168.db"):
+    for line in open(CHAINS_FILE):
         m = re.match(r"Sig\((\d+),(\d+)\): (.*)", line)
         if not m:
             continue
@@ -180,8 +186,14 @@ def main():
     ap.add_argument("--tables", type=Path, metavar="FILE", help="score against fitted tables instead of mpfn.cpp's")
     ap.add_argument("--train", choices=["even", "odd"], help="use only alternate entries of mpfn.srt")
     ap.add_argument("--check", type=Path, metavar="FILE", help="exit 1 unless FILE equals a fresh --fit")
+    ap.add_argument("--chains", type=Path, metavar="FILE", help="chain database (default data/chains168.db)")
+    ap.add_argument("--search-primes", metavar="P,P,...", help="the primes of IDs 1..8 (default 3,5,7,11,13,17,19,23)")
     args = ap.parse_args()
-    global TRAIN
+    global TRAIN, CHAINS_FILE
+    if args.chains:
+        CHAINS_FILE = args.chains
+    if args.search_primes:
+        SEARCH_PRIMES[:] = [int(x) for x in args.search_primes.split(",")]
     TRAIN = args.train
 
     chains = load_chains()
