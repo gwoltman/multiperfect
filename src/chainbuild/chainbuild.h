@@ -10,8 +10,13 @@
 
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace chainbuild {
+
+// The small primes, when a small-prime layout other than the original one is in use (empty: the original 168).  A prime
+// in this list stays in a chain's small factors; any other prime is replaced by the factors of sigma of it.
+void set_small_primes (const std::vector<int> &primes);
 
 // massage: read raw chains from in and write the reduced chains to out.  power_of_two = 0 keeps every
 // sigma(2,k) chain; otherwise only sigma(2,power_of_two).

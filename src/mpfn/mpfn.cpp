@@ -217,15 +217,23 @@ using std::strstream;
 
 #define MAX_SEARCH_DEPTH		8		// Search depth is set at run time (SearchDepth in mpfn.ini); the prime ID
 						// ordering of the packed small-prime layout only works up to 8
-#define NUM_SMALL_PRIMES		168
-#define WAC_A_MOLE_LIMIT		43		// Cannot exceed NUM_SMALL_PRIMES
+// The packed small-prime powers occupy NUM_SMALL_PRIME_WORDS 64-bit words, fixed at compile time (cmake -DMPFN_WORDS=n,
+// default 12, any of 4..16).  Which primes are small, their IDs and their bit fields come from the layout table at run
+// time (Layout=<file> in mpfn.ini, default the original 168-prime layout; see init_layout).  The layout may use fewer words
+// than compiled: the words left over stay zero.  A field is at least 3 bits, so at most MAX_SMALL_PRIMES small primes fit.
+#ifndef MPFN_WORDS
+#define MPFN_WORDS			12
+#endif
+#define NUM_SMALL_PRIME_WORDS		MPFN_WORDS
+static_assert (NUM_SMALL_PRIME_WORDS >= 4 && NUM_SMALL_PRIME_WORDS <= 16 && NUM_SMALL_PRIME_WORDS % 2 == 0,
+	       "MPFN_WORDS must be an even number of words from 4 to 16");
+#define MAX_SMALL_PRIMES		((NUM_SMALL_PRIME_WORDS * 64 / 3 + 31) / 32 * 32 > 256 ? 256 : (NUM_SMALL_PRIME_WORDS * 64 / 3 + 31) / 32 * 32)
+int	NUM_SMALL_PRIMES = 168;		// Small primes in the layout (IDs 0 .. NUM_SMALL_PRIMES-1)
+int	WAC_A_MOLE_LIMIT = 43;		// IDs below this are in the wac-a-mole words (at most 64)
+int	NUM_WAC_A_MOLE_WORDS = 4;	// Words holding the search and wac-a-mole primes; the rest hold semi-small primes
 #define NUM_WAC_A_MOLE_PRIMES		(WAC_A_MOLE_LIMIT-SEARCH_DEPTH-1)
 #define NUM_SEMI_SMALL_PRIMES		(NUM_SMALL_PRIMES-WAC_A_MOLE_LIMIT)
 #define NUM_LINEAR_SMALL_PRIMES		(NUM_SMALL_PRIMES-SEARCH_DEPTH-1)
-
-// Formula works for: 1st word (7 total), 2nd word (17 total), 3rd word (29 total), etc.
-#define NUM_SMALL_PRIME_WORDS		((NUM_SMALL_PRIMES+24)/16)
-#define NUM_WAC_A_MOLE_WORDS		((WAC_A_MOLE_LIMIT+24)/16)
 #define NUM_SEMIS_PER_BLOCK		16
 
 int	SEARCH_DEPTH = 8;		// Number of small primes after 2 searched exhaustively (1..MAX_SEARCH_DEPTH)
@@ -314,8 +322,8 @@ int	MOLE_WEIGHT = 1;
 int	SEARCH_SCALE = 100;
 int	SELF_FEED = 0;
 const int SELF_FEED_MAX_POWER = 64;
-int8_t	self_feed_own[NUM_SMALL_PRIMES][SELF_FEED_MAX_POWER];	// Power of p in sigma(p^e)'s chain; -1 when there is no chain
-bool	self_feeding_prime[NUM_SMALL_PRIMES];			// Some chain of p contains p
+int8_t	self_feed_own[MAX_SMALL_PRIMES][SELF_FEED_MAX_POWER];	// Power of p in sigma(p^e)'s chain; -1 when there is no chain
+bool	self_feeding_prime[MAX_SMALL_PRIMES];			// Some chain of p contains p
 int	SUBST_MIN = 6;
 int	SUBST_MAX = 11;
 int	PRINT3 = 1;
@@ -702,7 +710,8 @@ typedef uint16_t ID;
 
 thread_local int quiet_sigma_chain_failure = 0;
 thread_local std::ostream *thread_out = &std::cout;	// Output of the search running on this thread
-short	KNOWN_MPFNS[8000][20];
+#define MAX_KNOWN_MPFNS	20000
+short	KNOWN_MPFNS[MAX_KNOWN_MPFNS][20];
 int	NUM_KNOWN_MPFNS = 0;
 
 //
@@ -872,8 +881,8 @@ static uint32_t rng_state = 1;
 void rng_seed (uint32_t seed) { rng_state = seed; }
 int rng_next () { rng_state = rng_state * 214013u + 2531011u; return (int) ((rng_state >> 16) & 0x7FFF); }
 
-unsigned char randoms[2048+NUM_SMALL_PRIMES];
-uint8_t randoms255[2048+NUM_SMALL_PRIMES];
+unsigned char randoms[2048+MAX_SMALL_PRIMES];
+uint8_t randoms255[2048+MAX_SMALL_PRIMES];
 
 // A position in the precomputed random tables above (which are shared and read-only once built)
 struct random_stream {
@@ -925,7 +934,7 @@ struct search_context {
 	int	start_pow3 = 0;			// Power of 3 to resume an interrupted search at (used once, then cleared)
 	char	refind_mpfn[8192] = {0};	// The known MPFN being refound (refind mode)
 	int	refind_multiplier = 0;		// Its multiplier, or 0 when not refinding
-	unsigned char refind_target[NUM_SMALL_PRIMES] = {0};	// Its powers of the small primes (by ID)
+	unsigned char refind_target[MAX_SMALL_PRIMES] = {0};	// Its powers of the small primes (by ID)
 	bool	refind_trace = false;		// RefindTrace=1: report how close wac-a-mole came to the target
 	std::ostream *out = &std::cout;		// Where this search's output goes
 	std::ostream *leaf_log = NULL;		// Where LeafLog lines go (NULL = not logging)
@@ -942,7 +951,7 @@ struct ranked_leaf {
 	float	rank;
 };
 void init_randoms () {
-	unsigned char semismall[NUM_SMALL_PRIMES];
+	unsigned char semismall[MAX_SMALL_PRIMES];
 	int	i, j, k;
 	rng_seed (RANDOM_SEED ? RANDOM_SEED : (unsigned int) time (NULL));
 	j = 0;
@@ -1009,10 +1018,15 @@ inline int SHASH (int p2, int p3, int p5, int p7, int p11, int p13)
 { return ((p2 * 43669 + p3 * 130119 + p5 * 189767 + p7 * 17929 + p11 * 207079 + p13 * 239179) & (SUBST_HASH_SIZE-1)); }
 
 
-// Using PEXT instruction allows us to pack small_prime_powers very densely.
-// This array tells us which 64-bit word, bit offset and bit length each small prime occupies.
+// The packed layout of the small primes.  PEXT lets the fields be packed densely: each small prime has a bit field of
+// its own width in one of the 64-bit words.  The layout is a table of words, each listing its fields from bit 0 up as
+// prime:bits.  IDs follow that order (word 0 first): ID 0 must be 2, IDs 1..SEARCH_DEPTH are the search primes.  The
+// first words are "wac" words (the search and wac-a-mole primes, at most 64 IDs); the rest are "semi" words, one semi
+// block each.  Layout=<file> in mpfn.ini reads the table from a file (one word per line: "wac" or "semi", then the
+// fields; # starts a comment); mpfn -L prints the layout in use.  The default is the original 168-prime layout below.
 
-const unsigned char bitfields[3*NUM_SMALL_PRIMES] = {
+// The original layout: word, bit offset and bit length of each small prime, in ID order (see default_small_prime_order)
+static const unsigned char default_bitfields[3*168] = {
 	0,0,12,	0,12,12, 0,24,8, 0,32,8, 0,40,8, 0,48,8, 0,56,8,					// Primes 2,3,5, 7,11,13,17
 	1,0,7, 1,7,7, 1,14,6, 1,20,6, 1,26,6, 1,32,7, 1,39,7, 1,46,6, 1,52,6, 1,58,6,			//19,23,37,41,43, 29,31,47,53,59
 	2,0,6, 2,6,6, 2,12,5, 2,17,5, 2,22,5, 2,27,5, 2,32,6, 2,38,6, 2,44,5, 2,49,5, 2,54,5, 2,59,5,	//61,67,79,83,89,97, 71,73,101,103,107,109
@@ -1025,32 +1039,171 @@ const unsigned char bitfields[3*NUM_SMALL_PRIMES] = {
 	9,0,4, 9,4,4, 9,8,4, 9,12,4, 9,16,4, 9,20,4, 9,24,4, 9,28,4, 9,32,4, 9,36,4, 9,40,4, 9,44,4, 9,48,4, 9,52,4, 9,56,4, 9,60,4,
 	10,0,4, 10,4,4, 10,8,4, 10,12,4, 10,16,4, 10,20,4, 10,24,4, 10,28,4, 10,32,4, 10,36,4, 10,40,4, 10,44,4, 10,48,4, 10,52,4, 10,56,4, 10,60,4,
 	11,0,4, 11,4,4, 11,8,4, 11,12,4, 11,16,4, 11,20,4, 11,24,4, 11,28,4, 11,32,4, 11,36,4, 11,40,4, 11,44,4, 11,48,4, 11,52,4, 11,56,4, 11,60,4 };
-const uint64_t zerovals[12] = {
-	0x7F7F7F7F7F7FF7FFULL, 0x7DF7DFBF7DF7DFBFULL, 0x7BDEF7DF7BDEF7DFULL, 0x7777BDEF7777BDEFULL,
-	0x7777BDEF7777BDEFULL, 0x777777777777BDEFULL, 0x7777777777777777ULL, 0x7777777777777777ULL,
-	0x7777777777777777ULL, 0x7777777777777777ULL, 0x7777777777777777ULL, 0x7777777777777777ULL };
-unsigned char inverse_bitfield_map[12][64];
+// The original ID order of the small primes
+static void default_small_prime_order (std::vector<int> &order)
+{
+	auto add = [&] (int lo, int hi) { for (int p = lo; p <= hi; p += 2) if (isprime (p)) order.push_back (p); };
+	order.push_back (2);
+	add (3, 23); add (37, 43); add (29, 31); add (47, 67); add (79, 97); add (71, 73); add (101, 137); add (163, 167);
+	order.push_back (179);
+	add (139, 157); add (191, 193);
+	for (int p : {199, 173, 181, 197, 211}) order.push_back (p);
+	add (229, 239); add (223, 227);
+	for (int p : {263, 277}) order.push_back (p);
+	add (241, 257);
+	for (int p : {281, 307, 337, 379}) order.push_back (p);
+	add (269, 271); add (283, 293); add (311, 331); add (347, 373); add (383, 787); add (809, 853);
+	for (int p : {859, 877, 881, 911, 919, 937, 941, 953, 991, 1093, 1129, 1171, 1201, 1279, 1723, 1801, 1861, 1873, 3121,
+		      3541, 3833, 5419}) order.push_back (p);
+}
+
+struct layout_word { bool wac; std::vector<std::pair<int, int>> fields; };	// fields: (prime, bits) from bit 0 up
+static std::vector<layout_word> LAYOUT;
+static char LAYOUT_FILE[260] = {0};		// Layout=<file>, or empty for the default layout
 
 // bitfields unpacked for small_prime_powers::get: the word, shift, mask and excess-notation zero of each small prime
-struct small_prime_field { uint8_t word, shift; int16_t zero; uint32_t mask; };
-small_prime_field small_prime_fields[NUM_SMALL_PRIMES];
+struct small_prime_field { uint8_t word, shift, bits; int16_t zero; uint32_t mask; };
+small_prime_field small_prime_fields[MAX_SMALL_PRIMES];
+int	small_prime_value[MAX_SMALL_PRIMES];		// The prime of each small-prime ID
+uint64_t zerovals[NUM_SMALL_PRIME_WORDS];		// Each word with every field at zero (excess notation)
+unsigned char inverse_bitfield_map[NUM_SMALL_PRIME_WORDS][64];	// The ID owning each bit
+// score_it: in each wac word, the low bit and the top bit of every scored field (ID >= 4), and where the word's scored
+// fields go in the needs-work mask (bit i of the mask is ID i + 4)
+uint64_t score_addin[NUM_SMALL_PRIME_WORDS], score_msb[NUM_SMALL_PRIME_WORDS];
+int	score_shift[NUM_SMALL_PRIME_WORDS];
+// isMPFN: the fields of 2..17, which may be left positive (they make the multiplier); every other field must be zero
+uint64_t positive_fields[NUM_SMALL_PRIME_WORDS];
+std::vector<ID>	positive_ids;
+int	LAYOUT_WORDS = 0;			// Words the layout uses (the rest of the NUM_SMALL_PRIME_WORDS stay zero)
+bool	LANES64 = false;			// Some field crosses bit 32: add and subtract in 64-bit lanes (else 32-bit lanes)
 
-void init_inverse_bitfield_map ()
+// Read a layout file into LAYOUT.  Returns an error message, or "" when it is good.
+static std::string read_layout_file (const char *filename)
 {
-	for (int p = 0; p < NUM_SMALL_PRIMES; p++) {
-		small_prime_fields[p].word = bitfields[3*p];
-		small_prime_fields[p].shift = bitfields[3*p+1];
-		small_prime_fields[p].mask = (1u << bitfields[3*p+2]) - 1;
-		small_prime_fields[p].zero = (int16_t) ((1 << (bitfields[3*p+2] - 1)) - 1);
+	std::ifstream f (filename);
+	if (!f) return (std::string ("cannot open ") + filename);
+	LAYOUT.clear ();
+	std::string line;
+	int	lineno = 0;
+	while (std::getline (f, line)) {
+		lineno++;
+		size_t hash = line.find ('#');
+		if (hash != std::string::npos) line.resize (hash);
+		std::istringstream ls (line);
+		std::string kind, field;
+		if (!(ls >> kind)) continue;
+		if (kind != "wac" && kind != "semi") return ("line " + std::to_string (lineno) + ": expected wac or semi");
+		layout_word w;
+		w.wac = kind == "wac";
+		while (ls >> field) {
+			int	p, b;
+			char	extra;
+			if (sscanf (field.c_str (), "%d:%d%c", &p, &b, &extra) != 2) return ("line " + std::to_string (lineno) + ": bad field " + field);
+			w.fields.push_back ({p, b});
+		}
+		LAYOUT.push_back (w);
 	}
+	return ("");
+}
 
-	ID	i;
-	for (i = 0; i < NUM_SMALL_PRIMES; i++) {
-		int	word, offset, length, j;
-		word = bitfields[3*i];
-		offset = bitfields[3*i+1];
-		length = bitfields[3*i+2];
-		for (j = offset; j < offset + length; j++) inverse_bitfield_map[word][j] = (char) i;
+// Set up the small primes' IDs and bit fields from the layout (Layout=<file>, else the original layout).  Exits on a bad
+// layout.  Must run before the prime database is used.
+static void init_layout ()
+{
+	std::string err;
+	if (LAYOUT_FILE[0]) err = read_layout_file (LAYOUT_FILE);
+	else {
+		std::vector<int> order;
+		default_small_prime_order (order);
+		LAYOUT.clear ();
+		for (int id = 0; id < 168; id++) {
+			int word = default_bitfields[3*id];
+			if ((int) LAYOUT.size () <= word) LAYOUT.push_back ({word < 4, {}});
+			LAYOUT[word].fields.push_back ({order[id], default_bitfields[3*id+2]});
+		}
+	}
+	std::vector<int> seen;
+	int	id = 0;
+	bool	in_wac = true;
+	NUM_WAC_A_MOLE_WORDS = 0;
+	LANES64 = false;
+	if (err.empty () && LAYOUT.size () > NUM_SMALL_PRIME_WORDS)
+		err = std::to_string (LAYOUT.size ()) + " words, but this build has " + std::to_string (NUM_SMALL_PRIME_WORDS) + " (cmake -DMPFN_WORDS=n)";
+	memset (inverse_bitfield_map, 0, sizeof (inverse_bitfield_map));
+	for (int w = 0; err.empty () && w < (int) LAYOUT.size (); w++) {
+		const layout_word &lw = LAYOUT[w];
+		if (lw.wac && !in_wac) { err = "a wac word follows a semi word"; break; }
+		if (!lw.wac) in_wac = false;
+		else NUM_WAC_A_MOLE_WORDS++;
+		int	shift = 0;
+		zerovals[w] = 0;
+		for (const auto &pb : lw.fields) {
+			int p = pb.first, b = pb.second;
+			if (p < 2 || !isprime (p)) { err = std::to_string (p) + " is not a prime"; break; }
+			if (std::find (seen.begin (), seen.end (), p) != seen.end ()) { err = std::to_string (p) + " is listed twice"; break; }
+			if (b < 2 || b > 16) { err = "prime " + std::to_string (p) + " has a " + std::to_string (b) + "-bit field (2..16 allowed)"; break; }
+			if (shift + b > 64) { err = "word " + std::to_string (w) + " has more than 64 bits"; break; }
+			if (id >= MAX_SMALL_PRIMES) { err = "more than " + std::to_string (MAX_SMALL_PRIMES) + " small primes"; break; }
+			seen.push_back (p);
+			small_prime_value[id] = p;
+			small_prime_field &f = small_prime_fields[id];
+			f.word = (uint8_t) w; f.shift = (uint8_t) shift; f.bits = (uint8_t) b;
+			f.mask = (1u << b) - 1;
+			f.zero = (int16_t) ((1 << (b - 1)) - 1);
+			zerovals[w] |= (uint64_t) f.zero << shift;
+			for (int j = shift; j < shift + b; j++) inverse_bitfield_map[w][j] = (unsigned char) id;
+			if (shift < 32 && shift + b > 32) LANES64 = true;
+			shift += b;
+			id++;
+		}
+		if (lw.wac) WAC_A_MOLE_LIMIT = id;
+	}
+	for (int w = (int) LAYOUT.size (); w < NUM_SMALL_PRIME_WORDS; w++) zerovals[w] = 0;
+	LAYOUT_WORDS = (int) LAYOUT.size ();
+	NUM_SMALL_PRIMES = id;
+	if (err.empty () && (NUM_SMALL_PRIMES < 1 || small_prime_value[0] != 2)) err = "the first field must be 2's";
+	if (err.empty () && NUM_WAC_A_MOLE_WORDS == 0) err = "no wac words";
+	if (err.empty () && WAC_A_MOLE_LIMIT > 64) err = std::to_string (WAC_A_MOLE_LIMIT) + " primes in the wac words (at most 64)";
+	if (err.empty () && WAC_A_MOLE_LIMIT <= MAX_SEARCH_DEPTH) err = "the wac words must hold 2, the search primes and some wac-a-mole primes";
+	if (!err.empty ()) {
+		std::cout << "Bad small-prime layout" << (LAYOUT_FILE[0] ? std::string (" in ") + LAYOUT_FILE : std::string ()) << ": " << err << '\n';
+		exit (1);
+	}
+	// Building the chain database (BuildChains) for a layout's own small primes
+	if (LAYOUT_FILE[0]) chainbuild::set_small_primes (std::vector<int> (small_prime_value, small_prime_value + NUM_SMALL_PRIMES));
+	// score_it's masks, and isMPFN's
+	int	scored = 0;
+	positive_ids.clear ();
+	for (int w = 0; w < NUM_SMALL_PRIME_WORDS; w++) score_addin[w] = score_msb[w] = positive_fields[w] = 0, score_shift[w] = 0;
+	for (int w = 0; w < NUM_WAC_A_MOLE_WORDS; w++) {
+		score_shift[w] = scored;
+		for (ID p = 4; p < WAC_A_MOLE_LIMIT; p++) {
+			const small_prime_field &f = small_prime_fields[p];
+			if (f.word != w) continue;
+			score_addin[w] |= 1ULL << f.shift;
+			score_msb[w] |= 1ULL << (f.shift + f.bits - 1);
+			scored++;
+		}
+	}
+	for (ID p = 0; p < NUM_SMALL_PRIMES; p++) {
+		if (small_prime_value[p] > 17) continue;
+		const small_prime_field &f = small_prime_fields[p];
+		positive_fields[f.word] |= (uint64_t) f.mask << f.shift;
+		positive_ids.push_back (p);
+	}
+}
+
+// mpfn -L: print the layout in use, in the Layout file format
+static void print_layout (std::ostream &os)
+{
+	os << "# " << NUM_SMALL_PRIMES << " small primes in " << LAYOUT_WORDS << " words; IDs below " << WAC_A_MOLE_LIMIT
+	   << " are in the wac words" << (LANES64 ? "; 64-bit lanes" : "") << '\n';
+	for (const layout_word &w : LAYOUT) {
+		int bits = 0;
+		for (const auto &pb : w.fields) bits += pb.second;
+		os << (w.wac ? "wac " : "semi");
+		for (const auto &pb : w.fields) os << ' ' << pb.first << ':' << pb.second;
+		os << "\t# " << bits << " bits, " << w.fields.size () << " primes\n";
 	}
 }
 
@@ -1076,7 +1229,7 @@ public:
 	int get2 () { return (get (0)); }
 	int get3 () { return (get (1)); }
 	int getPower (ID p) { return (get (p)); }
-	int zeroval (ID p) { return ((1 << (bitfields[p*3+2] - 1)) - 1); }
+	int zeroval (ID p) { return (small_prime_fields[p].zero); }
 
 	// This is for constructing sigma chains.  Zero the small prime powers, set initial power for the sigma chain.
 	void setInitial (ID prime, int16_t pow);
@@ -1093,50 +1246,49 @@ public:
 
 	// Add a small prime powers array to this one
 	void add (small_prime_powers *small) { add (this, small); }
-	// 32-bit lanes, as the original SSE code: a borrow or carry never crosses a 32-bit boundary.  AVX2, 4 words at a time.
-	static_assert (NUM_SMALL_PRIME_WORDS % 4 == 0, "add/sub assume a whole number of 256-bit vectors");
+	// AVX2, 4 words at a time, then 2 when the word count is not a multiple of 4.  32-bit lanes, as the original SSE
+	// code (a borrow or carry never crosses a 32-bit boundary), unless a field of the layout crosses bit 32 (LANES64).
+	// The sigma chains are built to match (adjust).
+	static_assert (NUM_SMALL_PRIME_WORDS % 2 == 0, "add/sub assume a whole number of 128-bit vectors");
 	void add (small_prime_powers *s1, small_prime_powers *s2) {
-		for (int i = 0; i < NUM_SMALL_PRIME_WORDS; i += 4)
-			_mm256_storeu_si256 ((__m256i *) &c.Power64[i], _mm256_add_epi32 (_mm256_loadu_si256 ((__m256i *) &s1->c.Power64[i]),
-											     _mm256_loadu_si256 ((__m256i *) &s2->c.Power64[i])));
+		int i = 0;
+		if (LANES64) {
+			for ( ; i + 4 <= NUM_SMALL_PRIME_WORDS; i += 4)
+				_mm256_storeu_si256 ((__m256i *) &c.Power64[i], _mm256_add_epi64 (_mm256_loadu_si256 ((__m256i *) &s1->c.Power64[i]), _mm256_loadu_si256 ((__m256i *) &s2->c.Power64[i])));
+			if (i < NUM_SMALL_PRIME_WORDS)
+				_mm_storeu_si128 ((__m128i *) &c.Power64[i], _mm_add_epi64 (_mm_loadu_si128 ((__m128i *) &s1->c.Power64[i]), _mm_loadu_si128 ((__m128i *) &s2->c.Power64[i])));
+		} else {
+			for ( ; i + 4 <= NUM_SMALL_PRIME_WORDS; i += 4)
+				_mm256_storeu_si256 ((__m256i *) &c.Power64[i], _mm256_add_epi32 (_mm256_loadu_si256 ((__m256i *) &s1->c.Power64[i]), _mm256_loadu_si256 ((__m256i *) &s2->c.Power64[i])));
+			if (i < NUM_SMALL_PRIME_WORDS)
+				_mm_storeu_si128 ((__m128i *) &c.Power64[i], _mm_add_epi32 (_mm_loadu_si128 ((__m128i *) &s1->c.Power64[i]), _mm_loadu_si128 ((__m128i *) &s2->c.Power64[i])));
+		}
 	}
 
 	// Subtract a small prime powers array from this one
 	void sub (small_prime_powers *small) { sub (this, small); }
 	void sub (small_prime_powers *s1, small_prime_powers *s2) {
-		for (int i = 0; i < NUM_SMALL_PRIME_WORDS; i += 4)
-			_mm256_storeu_si256 ((__m256i *) &c.Power64[i], _mm256_sub_epi32 (_mm256_loadu_si256 ((__m256i *) &s1->c.Power64[i]),
-											     _mm256_loadu_si256 ((__m256i *) &s2->c.Power64[i])));
+		int i = 0;
+		if (LANES64) {
+			for ( ; i + 4 <= NUM_SMALL_PRIME_WORDS; i += 4)
+				_mm256_storeu_si256 ((__m256i *) &c.Power64[i], _mm256_sub_epi64 (_mm256_loadu_si256 ((__m256i *) &s1->c.Power64[i]), _mm256_loadu_si256 ((__m256i *) &s2->c.Power64[i])));
+			if (i < NUM_SMALL_PRIME_WORDS)
+				_mm_storeu_si128 ((__m128i *) &c.Power64[i], _mm_sub_epi64 (_mm_loadu_si128 ((__m128i *) &s1->c.Power64[i]), _mm_loadu_si128 ((__m128i *) &s2->c.Power64[i])));
+		} else {
+			for ( ; i + 4 <= NUM_SMALL_PRIME_WORDS; i += 4)
+				_mm256_storeu_si256 ((__m256i *) &c.Power64[i], _mm256_sub_epi32 (_mm256_loadu_si256 ((__m256i *) &s1->c.Power64[i]), _mm256_loadu_si256 ((__m256i *) &s2->c.Power64[i])));
+			if (i < NUM_SMALL_PRIME_WORDS)
+				_mm_storeu_si128 ((__m128i *) &c.Power64[i], _mm_sub_epi32 (_mm_loadu_si128 ((__m128i *) &s1->c.Power64[i]), _mm_loadu_si128 ((__m128i *) &s2->c.Power64[i])));
+		}
 	}
 
-	// Returns true if none of the powers are negative
-	int isMPFN ()
-		{ return (c.Power64[1] == zerovals[1] && c.Power64[2] == zerovals[2] && c.Power64[3] == zerovals[3] &&
-#if NUM_SMALL_PRIME_WORDS >= 5
-			  c.Power64[4] == zerovals[4] &&
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 6
-			  c.Power64[5] == zerovals[5] &&
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 7
-			  c.Power64[6] == zerovals[6] &&
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 8
-			  c.Power64[7] == zerovals[7] &&
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 9
-			  c.Power64[8] == zerovals[8] &&
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 10
-			  c.Power64[9] == zerovals[9] &&
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 11
-			  c.Power64[10] == zerovals[10] &&
-#endif
-#if NUM_SMALL_PRIME_WORDS >= 12
-			  c.Power64[11] == zerovals[11] &&
-#endif
-			  get2() >= 0 && get3() >= 0 && get(2) >= 0 && get(3) >= 0 && get(4) >= 0 && get(5) >= 0 && get(6) >= 0); }
+	// Returns true if every small prime power is zero, except 2..17 which may be positive (the multiplier)
+	int isMPFN () {
+		for (int w = 0; w < NUM_SMALL_PRIME_WORDS; w++)
+			if ((c.Power64[w] ^ zerovals[w]) & ~positive_fields[w]) return (FALSE);
+		for (ID p : positive_ids) if (get (p) < 0) return (FALSE);
+		return (TRUE);
+	}
 
 	// Return the index of the multiplier
 	int multiplier ();
@@ -1183,7 +1335,7 @@ public:
 		struct {
 			uint16_t Power2;
 			uint16_t Power3;
-			uint8_t Powers[NUM_SMALL_PRIMES-2];
+			uint8_t Powers[MAX_SMALL_PRIMES-2];
 		} a;
 		struct {
 			uint64_t Power64[NUM_SMALL_PRIME_WORDS];
@@ -1200,7 +1352,7 @@ public:
 // whose nets run to several hundred during construction) and 8 bits for the rest.  Saturating arithmetic: a value that
 // runs away pins at its lane's limit, which no packed field can hold, so packing corrects or skips it.
 #define WIDE16	16
-#define WIDE8	(((NUM_SMALL_PRIMES - WIDE16) + 31) & ~31)
+#define WIDE8	(((MAX_SMALL_PRIMES - WIDE16) + 31) & ~31)
 struct wide_powers {
 	int16_t	w16[WIDE16];
 	int8_t	w8[WIDE8];
@@ -1252,17 +1404,10 @@ public:
 	void score_it (small_prime_powers *s) {
 		uint64_t  tmp;
 
-		tmp = isgeneralized0x7F (s->c.Power64[0], 0x0101010000000000ULL, 0x8080800000000000ULL);
-		tmp += isgeneralized0x7F (s->c.Power64[1], 0x0410408104104081ULL, 0x8208204082082040ULL) << 3;
-#if NUM_WAC_A_MOLE_WORDS >= 3
-		tmp += isgeneralized0x7F (s->c.Power64[2], 0x0842104108421041ULL, 0x8421082084210820ULL) << 13;
-#endif
-#if NUM_WAC_A_MOLE_WORDS >= 4
-		tmp += isgeneralized0x7F (s->c.Power64[3], 0x1110842111108421ULL, 0x8888421088884210ULL) << 25;
-#endif
-#if NUM_WAC_A_MOLE_WORDS >= 5
-		tmp += isgeneralized0x7F (s->c.Power64[4], 0x1110842111108421ULL, 0x8888421088884210ULL) << 39;
-#endif
+		// Bit i of tmp: ID i + 4 is in balance (see init_layout)
+		tmp = 0;
+		for (int w = 0; w < NUM_WAC_A_MOLE_WORDS; w++)
+			tmp += isgeneralized0x7F (s->c.Power64[w], score_addin[w], score_msb[w]) << score_shift[w];
 		// Convert from is0x7F to isnot0x7F
 		tmp = ~tmp;
 
@@ -1424,6 +1569,8 @@ public:
 	ID get_num_ids () { return (NextID - 1); }
 	// Forget every sigma chain and every prime but the small ones (whose IDs stay the same)
 	void reset_to_small_primes ();
+	// Add the layout's small primes, in ID order (once, before any other prime)
+	void add_small_primes () { for (ID id = 0; id < NUM_SMALL_PRIMES; id++) forced_add (small_prime_value[id]); }
 	// Add a sigma chain to list of sigma chains that generate a prime
 	//void add_gen_sc (ID p, sigma_chain *sc);
 	// Get number of generating sigma chains
@@ -1649,9 +1796,7 @@ public:
 		  if (!chain_swap_fits (net, o, n)) ctx->stats.moves_overflowed++; }
 	int kick_amount () { return (PERTURBATE_AMOUNT > 0 ? PERTURBATE_AMOUNT : 1 + (int) ctx->rs.next255 () % -PERTURBATE_AMOUNT); }
 
-#if NUM_SEMI_SMALL_PRIMES > 0
 	int work_on_semis (unsigned char *trial_small_powers, small_prime_powers *trial_net_powers, unsigned char *locked_list = NULL); // Work on the semi-small primes
-#endif
 	sigma_chain *hyperhelper (ID i);
 	int find_hyperpower ();
 
@@ -1779,7 +1924,7 @@ public:
 	struct {
 		int	min;
 		int	max;
-	} net_stats[3][NUM_SMALL_PRIMES];
+	} net_stats[3][MAX_SMALL_PRIMES];
 	void net_stats_init () { memset (net_stats, 0, sizeof (net_stats)); }
 	void net_stat (int i, ID p, int more_power) {
 		if (more_power < net_stats[i][p].min) net_stats[i][p].min = more_power;
@@ -1810,7 +1955,7 @@ public:
 private:
 	// The powers of the primes whose sigma chains have been added to the current result.
 	int	search_powers[MAX_SEARCH_DEPTH+1];		// Smallest powers
-	unsigned char small_powers[NUM_SMALL_PRIMES];	// Powers for wac-a-mole and semi-small primes
+	unsigned char small_powers[MAX_SMALL_PRIMES];	// Powers for wac-a-mole and semi-small primes
 	std::map<ID,char> medium_powers_above_one;	// We assume medium powers are zero or one.  These are the exceptions.
 
 	// The powers produced by the added sigma chains.  We track the difference between the power of added sigma chains and
@@ -1998,19 +2143,21 @@ std::ostream& operator<< (std::ostream &os, search_state &ss)
 //
 
 
-// Increment a small power during the formation of a sigma chain.  Necessary so that adding negative values doesn't cause carries during 32/64-bit math.
+// Increment a small power during the formation of a sigma chain.  Necessary so that adding negative values doesn't cause
+// carries during 32/64-bit math: with 32-bit lanes (add and sub) a borrow must not leave the field's 32-bit half.
 void small_prime_powers::adjust (
 	ID	prime,
 	int16_t	pow)
 {
+	const small_prime_field &f = small_prime_fields[prime];
 	int64_t power64 = pow;
-	power64 <<= bitfields[prime*3+1];
-	if (bitfields[prime*3+1] >= 32)
-		c.Power64[bitfields[prime*3]] += power64;
+	power64 <<= f.shift;
+	if (LANES64 || f.shift >= 32)
+		c.Power64[f.word] += power64;
 	else {
-		c.Power64[bitfields[prime*3]] =
-			(c.Power64[bitfields[prime*3]] & 0xFFFFFFFF00000000ULL) +
-			((c.Power64[bitfields[prime*3]] + power64) & 0xFFFFFFFFULL);
+		c.Power64[f.word] =
+			(c.Power64[f.word] & 0xFFFFFFFF00000000ULL) +
+			((c.Power64[f.word] + power64) & 0xFFFFFFFFULL);
 	}
 }
 
@@ -2031,8 +2178,10 @@ void small_prime_powers::setInitial (
 	memset (this, 0, sizeof (small_prime_powers));
 	// Sigma chains for a power of to are stored in a "biased" format
 	if (prime == 0) {
-		for (ID i = 0; i < NUM_SMALL_PRIMES; i++)
-			c.Power64[bitfields[i*3]] |= bfi64 (c.Power64[bitfields[i*3]], bitfields[i*3+1], bitfields[i*3+2], zeroval (i));
+		for (ID i = 0; i < NUM_SMALL_PRIMES; i++) {
+			const small_prime_field &f = small_prime_fields[i];
+			c.Power64[f.word] |= bfi64 (c.Power64[f.word], f.shift, f.bits, zeroval (i));
+		}
 	}
 	// For sigma chains of small primes, initialize the power to a negative number.  That is, adding this sigma chain means that
 	// other sigma chains will need to generate prime^pow.
@@ -2049,35 +2198,7 @@ prime_database::prime_database ()
 	NextID = 0;
 	Map = (ID *) malloc (8192 * sizeof (ID));
 	memset (Map, 0xFF, 8192 * sizeof (ID));
-	forced_add (2);
-	// Very compressed small primes are not stored in the small prime powers array in linear order (but IDs need to be linear)
-	for (p = 3; p <= 23; p += 2) { if (! isprime (p)) continue; forced_add (p); }
-	for (p = 37; p <= 43; p += 2) { if (! isprime (p)) continue; forced_add (p); }
-	for (p = 29; p <= 31; p += 2) { if (! isprime (p)) continue; forced_add (p); }
-	for (p = 47; p <= 67; p += 2) { if (! isprime (p)) continue; forced_add (p); }
-	for (p = 79; p <= 97; p += 2) { if (! isprime (p)) continue; forced_add (p); }
-	for (p = 71; p <= 73; p += 2) { if (! isprime (p)) continue; forced_add (p); }
-	for (p = 101; p <= 137; p += 2) { if (! isprime (p)) continue; forced_add (p); }
-	for (p = 163; p <= 167; p += 2) { if (! isprime (p)) continue; forced_add (p); }
-	forced_add (179);
-	for (p = 139; p <= 157; p += 2) { if (! isprime (p)) continue; forced_add (p); }
-	for (p = 191; p <= 193; p += 2) { if (! isprime (p)) continue; forced_add (p); }
-	forced_add (199); forced_add (173); forced_add (181); forced_add (197); forced_add (211);
-	for (p = 229; p <= 239; p += 2) { if (! isprime (p)) continue; forced_add (p); }
-	for (p = 223; p <= 227; p += 2) { if (! isprime (p)) continue; forced_add (p); }
-	forced_add (263); forced_add (277);
-	for (p = 241; p <= 257; p += 2) { if (! isprime (p)) continue; forced_add (p); }
-	forced_add (281); forced_add (307); forced_add (337); forced_add (379);
-	for (p = 269; p <= 271; p += 2) { if (! isprime (p)) continue; forced_add (p); }
-	for (p = 283; p <= 293; p += 2) { if (! isprime (p)) continue; forced_add (p); }
-	for (p = 311; p <= 331; p += 2) { if (! isprime (p)) continue; forced_add (p); }
-	for (p = 347; p <= 373; p += 2) { if (! isprime (p)) continue; forced_add (p); }
-	for (p = 383; p <= 787; p += 2) { if (! isprime (p)) continue; forced_add (p); }
-	for (p = 809; p <= 853; p += 2) { if (! isprime (p)) continue; forced_add (p); }
-	forced_add (859); forced_add (877); forced_add (881); forced_add (911); forced_add (919); forced_add (937);
-	forced_add (941); forced_add (953); forced_add (991); forced_add (1093); forced_add (1129); forced_add (1171);
-	forced_add (1201); forced_add (1279); forced_add (1723); forced_add (1801); forced_add (1861);
-	forced_add (1873); forced_add (3121); forced_add (3541); forced_add (3833); forced_add (5419);
+	// The small primes are added by add_small_primes once the layout is known
 }
 
 ID prime_database::lookup (
@@ -2420,7 +2541,7 @@ struct medium_tracker {
 	unsigned char above[MAX_PRIME_DATABASE_SIZE];	// Power of each medium in medium_powers_above_one, else 0
 	int	num_over;				// Mediums with a count of 2 or more
 	int	num_dirty;				// Mediums out of balance (the dirty bits set)
-	unsigned char shadow_small[NUM_SMALL_PRIMES];	// small_powers the counts reflect
+	unsigned char shadow_small[MAX_SMALL_PRIMES];	// small_powers the counts reflect
 	int	shadow_search[MAX_SEARCH_DEPTH+1];	// search_powers the counts reflect
 	const void *owner;				// The search_state the counts belong to (valid while medium_counts_valid)
 
@@ -2458,10 +2579,10 @@ struct histogram_data {
 	long long samples;				// Medium checks sampled (one in four, counted per leaf so threads do not matter)
 	long long gen1[MAX_PRIME_DATABASE_SIZE];	// ... in which the medium prime was generated at least once
 	long long gen2[MAX_PRIME_DATABASE_SIZE];	// ... at least twice
-	long long held[NUM_SMALL_PRIMES][HIST_POWERS];	// ... in which the small prime had this power (the last bin: or more)
-	long long tried[NUM_SMALL_PRIMES][HIST_POWERS];	// Powers wac-a-mole tried for a wac-a-mole prime (every try)
+	long long held[MAX_SMALL_PRIMES][HIST_POWERS];	// ... in which the small prime had this power (the last bin: or more)
+	long long tried[MAX_SMALL_PRIMES][HIST_POWERS];	// Powers wac-a-mole tried for a wac-a-mole prime (every try)
 	long long net_samples[2];			// Net-power samples: at wac-a-mole's start, and every NetHistogramEvery steps
-	long long nets[2][NUM_SMALL_PRIMES][128];	// ... how often each prime's net was v (bin v + 64, clamped); unused for 2 and 3
+	long long nets[2][MAX_SMALL_PRIMES][128];	// ... how often each prime's net was v (bin v + 64, clamped); unused for 2 and 3
 	long long wide_nets[2][2][4096];		// ... for 2 and 3, whose 12-bit fields hold much larger nets (bin v + 2048, clamped)
 	void add (const histogram_data &o) {
 		samples += o.samples;
@@ -2612,7 +2733,7 @@ static void print_conflict_stats (std::ostream &out)
 // compact table indexed by small_medium_base[p] + power.  work_on_queue walks the lists of every small prime on each call;
 // most are empty, and finding that out through the sigma chain objects costs scattered cache misses.
 static ID **small_medium_lists;
-static int small_medium_base[NUM_SMALL_PRIMES];
+static int small_medium_base[MAX_SMALL_PRIMES];
 static ID *small_medium_pool = NULL;
 static void build_small_medium_table ()
 {
@@ -2652,18 +2773,14 @@ static void build_small_medium_table ()
 }
 static inline ID *small_medium_list (ID p, int pow) { return (small_medium_lists[small_medium_base[p] + pow]); }
 
-// Bit i of mask[i/64] is set when powers[i] is not zero (i < NUM_SMALL_PRIMES)
-static_assert (NUM_SMALL_PRIMES > 160 && NUM_SMALL_PRIMES <= 192, "nonzero_powers_mask handles 161..192 small primes");
-static inline void nonzero_powers_mask (const unsigned char *powers, uint64_t mask[3])
+// Bit i of mask[i/64] is set when powers[i] is not zero (i < NUM_SMALL_PRIMES).  powers must have MAX_SMALL_PRIMES bytes.
+#define NONZERO_WORDS	((MAX_SMALL_PRIMES + 63) / 64)
+static inline void nonzero_powers_mask (const unsigned char *powers, uint64_t mask[NONZERO_WORDS])
 {
-	uint64_t m[6];
-	for (int k = 0; k < 5; k++)
-		m[k] = (uint32_t) ~_mm256_movemask_epi8 (_mm256_cmpeq_epi8 (_mm256_loadu_si256 ((const __m256i *) (powers + 32*k)), _mm256_setzero_si256 ()));
-	m[5] = 0;
-	for (int i = 160; i < NUM_SMALL_PRIMES; i++) m[5] |= (uint64_t) (powers[i] != 0) << (i - 160);
-	mask[0] = m[0] | (m[1] << 32);
-	mask[1] = m[2] | (m[3] << 32);
-	mask[2] = m[4] | (m[5] << 32);
+	for (int w = 0; w < NONZERO_WORDS; w++) mask[w] = 0;
+	for (int k = 0; 32 * k < NUM_SMALL_PRIMES; k++)
+		mask[k / 2] |= (uint64_t) (uint32_t) ~_mm256_movemask_epi8 (_mm256_cmpeq_epi8 (_mm256_loadu_si256 ((const __m256i *) (powers + 32*k)), _mm256_setzero_si256 ())) << (32 * (k & 1));
+	if (NUM_SMALL_PRIMES % 64) mask[NUM_SMALL_PRIMES / 64] &= (1ULL << (NUM_SMALL_PRIMES % 64)) - 1;
 }
 
 // Work on the resolving any conflicts in the medium powers.  Ideally all medium powers are zero or one, but sometimes a conflict occurs
@@ -2699,13 +2816,13 @@ void search_state::work_on_queue_full (
 		for (m = sc->get_medium_list (); *m; m++) medium_powers[*m]++;
 	}
 	// The small primes whose sigma chain has medium primes, in increasing order (kept for contributing_small_primes)
-	ID	with_mediums[NUM_SMALL_PRIMES];
+	ID	with_mediums[MAX_SMALL_PRIMES];
 	int	num_with_mediums = 0;
 	{
-		uint64_t nonzero[3];
+		uint64_t nonzero[NONZERO_WORDS];
 		nonzero_powers_mask (small_powers, nonzero);
 		nonzero[0] &= ~0ULL << (SEARCH_DEPTH+1);
-		for (int w = 0; w < 3; w++) {
+		for (int w = 0; w < NONZERO_WORDS; w++) {
 			for (uint64_t bits = nonzero[w]; bits; bits &= bits - 1) {
 				p = (ID) (w * 64 + _tzcnt_u64 (bits));
 				if ((m = small_medium_list (p, small_powers[p])) == NULL) continue;
@@ -3102,10 +3219,10 @@ void search_state::work_on_queue_tracked (
 			sc = sigma_chain_database.get_sigma_chain (p, search_powers[p]);
 			for (m = sc->get_medium_list (); *m; m++) if (T.count[*m] > 1) { bitset (contributing_small_primes, p); break; }
 		}
-		uint64_t nonzero[3];
+		uint64_t nonzero[NONZERO_WORDS];
 		nonzero_powers_mask (small_powers, nonzero);
 		nonzero[0] &= ~0ULL << (SEARCH_DEPTH+1);
-		for (int w = 0; w < 3; w++) {
+		for (int w = 0; w < NONZERO_WORDS; w++) {
 			for (uint64_t bits = nonzero[w]; bits; bits &= bits - 1) {
 				p = (ID) (w * 64 + _tzcnt_u64 (bits));
 				if ((m = small_medium_list (p, small_powers[p])) == NULL) continue;
@@ -3282,7 +3399,6 @@ void inline search_state::find_subst (
 
 
 // Work on the semi-small primes
-#if NUM_SEMI_SMALL_PRIMES > 0
 int search_state::work_on_semis (
 	unsigned char *trial_small_powers,
 	small_prime_powers *trial_net_powers,
@@ -3335,7 +3451,6 @@ int search_state::work_on_semis (
 	}
 	return (changed);
 }
-#endif
 
 // We are close to a small primes solution.  Do a full search in hopes of finding a solution.  Return TRUE is a solution is found.
 
@@ -3745,9 +3860,7 @@ bool search_state::unpacked_start ()
 	wide_live = false;
 	if (LINEAR_PASSES > 0) {
 		work_on_queue ();
-#if NUM_SEMI_SMALL_PRIMES > 0
 		work_on_semis (small_powers, &net_powers[SEARCH_DEPTH]);
-#endif
 	}
 	return (true);
 }
@@ -3816,9 +3929,7 @@ void search_state::finish_search_untimed ()
 			small_powers[p] = (unsigned char) power;
 		}
 		work_on_queue ();
-#if NUM_SEMI_SMALL_PRIMES > 0
 		semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH]);
-#endif
 	}
 
 // Prune if the MPFN index is not close to an integer (tried this when looking for an MPFN-11)
@@ -4141,8 +4252,8 @@ int search_state::wac_a_mole (
 	sigma_chain *sc;
 	score_and_select score1, score2;
 	int	semis_changed = 0, adjusted_score1, adjusted_score2, pass;
-	unsigned char trial_small_powers[NUM_SMALL_PRIMES];	// Trial powers for semi-small primes
-	unsigned char locked_list[divide_rounding_up(NUM_SMALL_PRIMES,8)] = {0};	// Read before first work_on_queue sets it
+	unsigned char trial_small_powers[MAX_SMALL_PRIMES];	// Trial powers for semi-small primes
+	unsigned char locked_list[divide_rounding_up(MAX_SMALL_PRIMES,8)] = {0};	// Read before first work_on_queue sets it
 	unsigned char *semis_locked_list = locked ? locked_list : NULL;
 	small_prime_powers trial_net_powers;			// Net powers during a trial
 
@@ -4205,9 +4316,9 @@ int search_state::wac_a_mole (
 // See if we have a solution to the small prime powers.  We have to check for medium prime conflicts and re-score to verify a solution
 
 		if (score1.get_num_needing_work () == 0) {
-			unsigned char semis_before[NUM_SEMI_SMALL_PRIMES];
+			unsigned char semis_before[MAX_SMALL_PRIMES];
 			work_on_queue ();
-			memcpy (semis_before, small_powers+WAC_A_MOLE_LIMIT, sizeof (semis_before));
+			memcpy (semis_before, small_powers+WAC_A_MOLE_LIMIT, NUM_SEMI_SMALL_PRIMES);
 			semis_changed = work_on_semis (small_powers, &net_powers[SEARCH_DEPTH]);
 //gw----technically if there are semis needing work, we could try working on the semis several times
 			score1.score_it (&net_powers[SEARCH_DEPTH]);
@@ -4217,7 +4328,7 @@ int search_state::wac_a_mole (
 				// medium prime is generated (e.g. 181^3 generates 8191, 181^1 does not).  Check the medium primes
 				// again before calling this balanced; if that changes anything, keep working.  (Compare the powers:
 				// work_on_semis's return value only counts the changes of its last pass, often 0.)
-				bool semis_moved = memcmp (semis_before, small_powers+WAC_A_MOLE_LIMIT, sizeof (semis_before)) != 0;
+				bool semis_moved = memcmp (semis_before, small_powers+WAC_A_MOLE_LIMIT, NUM_SEMI_SMALL_PRIMES) != 0;
 				if (semis_moved) {
 					work_on_queue ();
 					score1.score_it (&net_powers[SEARCH_DEPTH]);
@@ -4360,7 +4471,7 @@ int search_state::wac_a_mole (
 			adjusted_score2 = score2.get_score () + semis_changed;
 			int	cs_new = 0;
 			if (CONFLICT_WEIGHT || CONFLICT_STATS) {	// The trial's powers: p changed, and the semis work_on_semis changed
-				unsigned char trial_powers[NUM_SMALL_PRIMES];
+				unsigned char trial_powers[MAX_SMALL_PRIMES];
 				memcpy (trial_powers, small_powers, WAC_A_MOLE_LIMIT);
 				memcpy (trial_powers+WAC_A_MOLE_LIMIT, trial_small_powers+WAC_A_MOLE_LIMIT, NUM_SEMI_SMALL_PRIMES);
 				trial_powers[p] = (unsigned char) new_power;
@@ -4482,12 +4593,12 @@ void search_state::fix_locked_primes (
 
 int __cdecl main (int argc, char *argv[])
 {
-	int	verifying, refinding, charting, effective, effective_table, misses;
+	int	verifying, refinding, charting, effective, effective_table, print_layout_only, misses;
 	int	i, pow2, pow2end, argnum;
 
 // Process the command line
 
-	verifying = refinding = charting = effective = effective_table = 0;
+	verifying = refinding = charting = effective = effective_table = print_layout_only = 0;
 	pow2 = 507;
 	pow2end = 999;
 	argnum = 1;
@@ -4497,6 +4608,7 @@ int __cdecl main (int argc, char *argv[])
 		if (argv[1][1] == 'c') charting = 1;
 		if (argv[1][1] == 'e') effective = 1;
 		if (argv[1][1] == 't') effective_table = 1;
+		if (argv[1][1] == 'L') print_layout_only = 1;
 		argnum++;
 	}
 	if (argc > argnum) pow2 = atoi (argv[argnum++]);
@@ -4510,6 +4622,20 @@ int __cdecl main (int argc, char *argv[])
 	if (SEARCH_DEPTH < 1 || SEARCH_DEPTH > MAX_SEARCH_DEPTH) {
 		std::cout << "SearchDepth must be between 1 and " << MAX_SEARCH_DEPTH << "\n";
 		return (1);
+	}
+
+// The small-prime layout decides the small primes' IDs, so it comes before anything uses the prime database
+
+	IniGetString (INI_FILE, "Layout", LAYOUT_FILE, sizeof (LAYOUT_FILE), "");
+	init_layout ();
+	prime_database.add_small_primes ();
+	if (SEARCH_DEPTH + 1 >= WAC_A_MOLE_LIMIT) {
+		std::cout << "SearchDepth " << SEARCH_DEPTH << " leaves no wac-a-mole primes in the layout\n";
+		return (1);
+	}
+	if (print_layout_only) {		// -L: print the small-prime layout
+		print_layout (std::cout);
+		return (0);
 	}
 	STRATEGY = IniGetInt (INI_FILE, "Strategy", 1);
 	if (STRATEGY < 1 || STRATEGY > 4) {
@@ -4667,7 +4793,6 @@ int __cdecl main (int argc, char *argv[])
 // Init other globals
 
 	init_bitset_lookup ();
-	init_inverse_bitfield_map ();
 	init_stdevs ();
 
 // Read the sigma chains database.
@@ -4736,10 +4861,7 @@ int __cdecl main (int argc, char *argv[])
 
 // Pre-compute mask used in score_it with popcnt
 
-	if (NUM_WAC_A_MOLE_WORDS == 2) SCORE_MASK = 0x0000000000001FFFULL;	// up to 13 primes
-	if (NUM_WAC_A_MOLE_WORDS == 3) SCORE_MASK = 0x0000000001FFFFFFULL;	// 25
-	if (NUM_WAC_A_MOLE_WORDS == 4) SCORE_MASK = 0x0000007FFFFFFFFFULL;	// 39
-	if (NUM_WAC_A_MOLE_WORDS == 5) SCORE_MASK = 0x001FFFFFFFFFFFFFULL;	// 53
+	SCORE_MASK = WAC_A_MOLE_LIMIT - 4 >= 64 ? ~0ULL : (1ULL << (WAC_A_MOLE_LIMIT - 4)) - 1;	// IDs 4 .. WAC_A_MOLE_LIMIT-1
 	for (i = 4; i < SEARCH_DEPTH+1; i++) SCORE_MASK ^= 1ULL << (i-4);	// Mask out remaining search_depth primes
 	if (HYPERPOWER) SCORE_MASK ^= 1ULL << (HYPERPOWER-4);
 
@@ -4968,8 +5090,10 @@ void readSigmaChainsDatabase (
 			raw_chains.erase (std::remove (raw_chains.begin (), raw_chains.end (), '\r'), raw_chains.end ());
 		}
 		contents = chainbuild::build_database (raw_chains, power_of_two);
-	} else if (!text_reader::read_file ("chains" STRINGIFY(NUM_SMALL_PRIMES) ".db", contents)) {
-		std::cout << "\nCannot open " "chains" STRINGIFY(NUM_SMALL_PRIMES) ".db" "\n"; exit (1);
+	} else if (LAYOUT_FILE[0]) {
+		std::cout << "\nLayout= needs BuildChains=1 or 2 (the chain database is built for the layout's small primes)\n"; exit (1);
+	} else if (!text_reader::read_file ("chains168.db", contents)) {
+		std::cout << "\nCannot open chains168.db\n"; exit (1);
 	}
 	text_reader f (contents.data (), contents.size ());
 
@@ -5224,7 +5348,7 @@ void readMpfnDatabase ()
 	text_reader::read_file ("mpfn.srt", contents);		// (a missing file reads as empty, as the ifstream did)
 	text_reader f (contents.data (), contents.size ());
 	std::cout << "Processing the MPFN database" << std::flush;
-	memset (KNOWN_MPFNS, 0, 8000 * 20 * sizeof (short));
+	memset (KNOWN_MPFNS, 0, sizeof (KNOWN_MPFNS));
 
 // Loop until entire database is processed
 
@@ -5239,6 +5363,7 @@ void readMpfnDatabase ()
 		if (f.eof ()) break;
 		f.getline (line, sizeof (line), '\n');
 		if (line[0] == 0) break;
+		if (NUM_KNOWN_MPFNS == MAX_KNOWN_MPFNS) { std::cout << "\nmpfn.srt has more than " << MAX_KNOWN_MPFNS << " MPFNs (MAX_KNOWN_MPFNS)\n"; exit (1); }
 		text_reader s2 (line);
 		for ( ; ; ) {
 			char	buf[80];
@@ -5258,6 +5383,12 @@ void readMpfnDatabase ()
 			} else
 				power = 1;
 
+			if (LAYOUT_FILE[0]) {		// IDs need not grow with the primes: look at every small prime
+				p = prime_database.lookup (buf);
+				if (p == 0 && strcmp (buf, "2") != 0) continue;
+				if (p < 20) KNOWN_MPFNS[NUM_KNOWN_MPFNS][p] = power;
+				continue;
+			}
 			p = prime_database.add (buf);
 			if (p >= 40) break; // Allows for some reordering of small primes
 			if (p >= 20) continue;

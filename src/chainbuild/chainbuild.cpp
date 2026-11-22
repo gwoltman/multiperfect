@@ -15,6 +15,8 @@
 #include "stdlib.h"
 #include "string.h"
 #include <stdint.h>
+#include <algorithm>
+#include <vector>
 
 namespace chainbuild {
 
@@ -35,7 +37,13 @@ namespace chainbuild {
 static const int ADDITIONAL_SMALL_PRIMES[] = {
 	809,811,821,823,827,829,839,853,859,877,881,911,919,937,941,953,991,1093,1129,1171,1201,1279,1723,1801,1861,1873,3121,3541,3833,5419};
 
+// set_small_primes: the small primes of a layout other than the original one (empty: the original set above)
+static std::vector<int> layout_small_primes;
+void set_small_primes (const std::vector<int> &primes) { layout_small_primes = primes; std::sort (layout_small_primes.begin (), layout_small_primes.end ()); }
+static bool inLayout (int p) { return (std::binary_search (layout_small_primes.begin (), layout_small_primes.end (), p)); }
+
 static int isSmallPrime (int p) {
+	if (!layout_small_primes.empty ()) return (inLayout (p));
 	if (p < SMALL_PRIME_LIMIT) return (1);
 	for (size_t i = 0; i < sizeof(ADDITIONAL_SMALL_PRIMES)/sizeof(int); i++)
 		if (p == ADDITIONAL_SMALL_PRIMES[i]) return (1);
@@ -254,7 +262,7 @@ static void process_line (char *source)
 				biggest = i;
 		}
 
-		if (strlen (primes[biggest]) < 5 && isSmallPrime (atoi (primes[biggest]))) {
+		if (strlen (primes[biggest]) < 10 && isSmallPrime (atoi (primes[biggest]))) {
 			addfactor (atoi (primes[biggest]), powers[biggest]);
 		}
 		else {
@@ -366,6 +374,7 @@ static struct prime_info *phash[HSIZE] = {0};
 
 static const int ADDITIONAL_SMALL_PRIMES1[] = {1093,1129,1171,1201,1279,1723,1801,1861,1873,3121,3541,3833,5419};
 static int isSmallPrime1 (int p) {
+	if (!layout_small_primes.empty ()) return (p >= 1000 && inLayout (p));
 	for (size_t i = 0; i < sizeof(ADDITIONAL_SMALL_PRIMES1)/sizeof(int); i++)
 		if (p == ADDITIONAL_SMALL_PRIMES1[i]) return (1);
 	return (0);
