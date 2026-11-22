@@ -592,3 +592,10 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     swap a search prime or change a wac-a-mole prime, leaving 2171 usable with 19 searched. SearchWeights on the 6th
     prime (0/4/8/16) changes little. A fair test of 19 needs a substitution database harvested for that search set.
     (Refind forces MinSubst=4/MaxSubst=13, so MinSubst/MaxSubst do not turn substitutions off there.)
+  - **subst19.db (Nov 22):** 10925 entries of subst.db touching neither 17 nor a power of 19, plus 1896 harvested by
+    tools/harvest_subst.py from depth-6 refinds with 19 searched (60 seeds, 5 rounds; new entries per round 1231, 275,
+    171, 120, 99). Depth-6 refind on 16 held-out seeds, by effective band, layout8_s19 + subst19.db vs the default:
+    +1 to +4 points at 40-239 (+7.8 at 180-199), -2 to -4 at 240-299 (as layout8_wac43 with 17 searched), and -20 at
+    effective 0-19 (18 small MPFNs, pruned every seed). So with matching substitutions 19 is at least as good as 17.
+    Caveat: substitutions are harvested from the known MPFNs, so they inflate refind recall for either order; searches
+    find few new MPFNs by substitution.

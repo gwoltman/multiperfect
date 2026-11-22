@@ -1075,6 +1075,7 @@ static void default_small_prime_order (std::vector<int> &order)
 struct layout_word { bool wac; std::vector<std::pair<int, int>> fields; };	// fields: (prime, bits) from bit 0 up
 static std::vector<layout_word> LAYOUT;
 static char LAYOUT_FILE[260] = {0};		// Layout=<file>, or empty for the default layout
+static char SUBST_FILE[260] = "subst.db";	// SubstFile=<file>: the substitution database (subst19.db: 19 as 6th search prime)
 
 // bitfields unpacked for small_prime_powers::get: the word, shift, mask and excess-notation zero of each small prime
 struct small_prime_field { uint8_t word, shift, bits; int16_t zero; uint32_t mask; };
@@ -4653,6 +4654,7 @@ int __cdecl main (int argc, char *argv[])
 // The small-prime layout decides the small primes' IDs, so it comes before anything uses the prime database
 
 	IniGetString (INI_FILE, "Layout", LAYOUT_FILE, sizeof (LAYOUT_FILE), "");
+	IniGetString (INI_FILE, "SubstFile", SUBST_FILE, sizeof (SUBST_FILE), "subst.db");
 	init_layout ();
 	prime_database.add_small_primes ();
 	if (SEARCH_DEPTH + 1 >= WAC_A_MOLE_LIMIT) {
@@ -5277,7 +5279,7 @@ void readSubstitutionDatabase (
 {
 	int	num_substs = 0;
 	std::string contents;
-	if (!text_reader::read_file ("subst.db", contents)) { std::cout << "\nCannot open subst.db\n"; exit (1); }
+	if (!text_reader::read_file (SUBST_FILE, contents)) { std::cout << "\nCannot open " << SUBST_FILE << "\n"; exit (1); }
 	text_reader f (contents.data (), contents.size ());
 	ID	primes[200];
 	int16_t pow1[200];

@@ -183,6 +183,14 @@ wac-a-mole IDs and re-finds as many known MPFNs as the original at depth 5 (refi
 statistics), about 5% faster. Choosing the wac-a-mole primes by how often the chains
 generate them (`layout8.txt`, `layout10.txt`) re-finds 3-4 points fewer.
 
+`SubstFile=<file>` (default `subst.db`) names the substitution database. Its `diff:` lines give the changes in
+2, 3, 5, 7, 11, 13, 17, 19, 23, ... by position; with `Layout=` they are mapped to the layout's IDs, and a
+substitution is used only when it changes nothing but search primes and swaps no search prime. `subst.db` was
+built with 17 as the 6th search prime; `data/subst19.db` is for 19 as the 6th (`configs/layouts/layout8_s19.txt`):
+the 10925 entries of subst.db that touch neither 17 nor a power of 19, plus substitutions harvested from refinds with
+19 searched by `tools/harvest_subst.py` (60 seeds, 12803 entries). Refind forces substitutions on (MinSubst=4,
+MaxSubst=13); they find few new MPFNs in searches (2 of 457 in the week to Nov 22).
+
 `HistogramFile=<file>` appends, after each 2^k, a block starting
 `2^k effective E samples S net samples S0 S1` (S = medium-prime checks sampled, one in
 four), then `M p n1 n2` for each medium prime p generated at least once in n1 samples (at
