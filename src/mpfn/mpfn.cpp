@@ -1086,7 +1086,8 @@ unsigned char inverse_bitfield_map[NUM_SMALL_PRIME_WORDS][64];	// The ID owning 
 // fields go in the needs-work mask (bit i of the mask is ID i + 4)
 uint64_t score_addin[NUM_SMALL_PRIME_WORDS], score_msb[NUM_SMALL_PRIME_WORDS];
 int	score_shift[NUM_SMALL_PRIME_WORDS];
-// isMPFN: the fields of 2..17, which may be left positive (they make the multiplier); every other field must be zero
+// isMPFN: the fields of IDs 0..6 (2 and the first six search primes, as the original code), which may be left positive (the
+// multiplier); every other field must be zero.  Not "primes up to 17": with 19 searched, 17 is a wac-a-mole prime and must balance.
 uint64_t positive_fields[NUM_SMALL_PRIME_WORDS];
 std::vector<ID>	positive_ids;
 int	LAYOUT_WORDS = 0;			// Words the layout uses (the rest of the NUM_SMALL_PRIME_WORDS stay zero)
@@ -1201,7 +1202,7 @@ static void init_layout ()
 		}
 	}
 	for (ID p = 0; p < NUM_SMALL_PRIMES; p++) {
-		if (small_prime_value[p] > 17) continue;
+		if (p > 6) break;
 		const small_prime_field &f = small_prime_fields[p];
 		positive_fields[f.word] |= (uint64_t) f.mask << f.shift;
 		positive_ids.push_back (p);
@@ -1297,7 +1298,7 @@ public:
 		}
 	}
 
-	// Returns true if every small prime power is zero, except 2..17 which may be positive (the multiplier)
+	// Returns true if every small prime power is zero, except IDs 0..6, which may be positive (the multiplier)
 	int isMPFN () {
 		for (int w = 0; w < NUM_SMALL_PRIME_WORDS; w++)
 			if ((c.Power64[w] ^ zerovals[w]) & ~positive_fields[w]) return (FALSE);
@@ -5335,6 +5336,27 @@ void readSubstitutionDatabase (
 			f.ignore ();
 		}
 
+// Layout=: the diff line lists the changes in 2, 3, 5, 7, 11, 13, 17, 19, 23, ... by position, which are IDs 0, 1, 2, ...
+// only in the original layout.  Map each to its prime's ID.  A substitution is usable when every prime it changes is a
+// search prime (nonzero diffs) and none of the primes it swaps is one.
+
+		if (LAYOUT_FILE[0]) {
+			static const int diff_primes[] = {2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43};
+			int16_t	mapped[MAX_SEARCH_DEPTH+1] = {0};
+			bool	usable = j <= (int) (sizeof (diff_primes) / sizeof (int));
+			for (int pos = 0; usable && pos < j; pos++) {
+				if (diffs[pos] == 0) continue;
+				ID id = prime_database.lookup (diff_primes[pos]);
+				if ((id == 0 && pos != 0) || id > SEARCH_DEPTH) usable = false;
+				else mapped[id] = diffs[pos];
+			}
+			for (int q = 0; usable && q < i; q++) if (primes[q] <= SEARCH_DEPTH) usable = false;
+			if (!usable) continue;
+			for (j = 0; j <= SEARCH_DEPTH; j++) diffs[j] = mapped[j];
+			k = 0;
+			goto construct;
+		}
+
 // We cannot use substitutions that change the wac-a-mole primes
 
 		if (j > SEARCH_DEPTH+1) continue;
@@ -5357,6 +5379,7 @@ void readSubstitutionDatabase (
 
 // Construct a substitution object
 
+construct:
 		struct subst *sub;
 		sub = (struct subst *) malloc (sizeof (struct subst) + (i-1) * sizeof (struct subst_part));
 		sub->num_powers = (unsigned char) (i-k);

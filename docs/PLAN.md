@@ -585,3 +585,10 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     layout12_wac43 (12 words, original 43 wac-a-mole IDs, 211 small primes = 125 original semis + 43 mediums most
     often doubled) is within noise everywhere and +1.5 to +2 at effective 160-239. 19 as the 6th search prime costs
     10-15 points at effective 60-179 and 3 at 200-259 (16 seeds; independent of the wrap).
+  - **19 as the 6th search prime (Nov 22):** the 8-14 point refind loss is all substitutions. Direct finds are the
+    same (2646 with 17 searched, 2645 with 19, one seed, depth 6); substitution wins fall from 798 to 380. subst.db is
+    built for 17 searched: its diff lists are by position (2,3,5,7,11,13,17,19,...), 2182 of the 4216 depth-6
+    substitutions swap 19, and 3009 change 17's net. Layout= now maps diff positions to IDs and drops substitutions that
+    swap a search prime or change a wac-a-mole prime, leaving 2171 usable with 19 searched. SearchWeights on the 6th
+    prime (0/4/8/16) changes little. A fair test of 19 needs a substitution database harvested for that search set.
+    (Refind forces MinSubst=4/MaxSubst=13, so MinSubst/MaxSubst do not turn substitutions off there.)

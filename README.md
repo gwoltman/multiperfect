@@ -169,7 +169,7 @@ the fields in order: the first must be 2, IDs 1..SearchDepth are the search prim
 `wac` words come first and hold the search and wac-a-mole primes (at most 64), and each
 `semi` word is one block of semi-small primes. Fields are 2..16 bits; a field holding n bits
 counts -(2^(n-1)-1) .. 2^(n-1). Packed add/sub use 64-bit lanes when a field crosses bit 32.
-2..17 may be left positive in an MPFN (the multiplier); every other small prime must be
+IDs 0..6 may be left positive in an MPFN (the multiplier); every other small prime must be
 zero. The layout may use fewer words than the program was built for (`mpfn8` for 8 words,
 `mpfn10` for 10, `mpfn` for 12). A layout needs `BuildChains=1` or `2` (the chain database
 is built for its small primes) and `UnpackedStart=1` (its fields for 2 and the search
