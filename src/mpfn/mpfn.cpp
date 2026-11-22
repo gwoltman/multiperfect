@@ -306,7 +306,22 @@ int	PERTURBATE_LOW_LIMIT = 180;
 int	PERTURBATE_AFTER = 0;
 int	UNIT_WINDOW = 256;			// UnitWindow=n: Threads lists at most n * Threads subtrees ahead of the output
 int	PERTURBATE_GUARD = 1;			// PerturbateGuard: a kick that would overflow a net count: 0 = do it anyway, 1 = skip it, 2 = shrink it to fit
-int	OVERFLOW_CHECK = 0;			// OverflowCheck=1: count wac-a-mole moves (not kicks) that overflow a packed net field (diagnostic, slower)
+int	OVERFLOW_CHECK = 0;
+// Diagnostics for compact layouts, printed at the end of -r with UnpackedStart or OverflowCheck: per small prime, how
+// many leaves were skipped because its net did not fit its field at the leaf's start (DIAG_SKIP), how many wac-a-mole
+// moves would overflow its field (DIAG_OVERFLOW, OverflowCheck=1), and the smallest and largest offending nets
+enum { DIAG_SKIP, DIAG_OVERFLOW, DIAG_SEMI, DIAG_KINDS };
+struct diag_count { std::atomic<long long> n{0}; std::atomic<int> lo{1 << 30}, hi{-(1 << 30)}; };
+static diag_count diag_counts[DIAG_KINDS][256];
+static thread_local int overflow_prime;
+static thread_local int overflow_value;
+static void diag_note (int kind, int p, int v)
+{
+	diag_count &d = diag_counts[kind][p];
+	d.n++;
+	for (int lo = d.lo; v < lo && !d.lo.compare_exchange_weak (lo, v); ) ;
+	for (int hi = d.hi; v > hi && !d.hi.compare_exchange_weak (hi, v); ) ;
+}			// OverflowCheck=1: count wac-a-mole moves (not kicks) that overflow a packed net field (diagnostic, slower)
 int	PERTURBATE_AMOUNT = 3;			// PerturbateAmount=a: a kick adds a powers (negative: a random 1..-a)
 int	FIRST_BEST_TRIALS = 3;
 int	SEARCH_LOOPS = 1;
@@ -1776,7 +1791,9 @@ public:
 		{ static const wide_powers zero_wide = {};
 		  small_prime_powers &n = const_cast<small_prime_powers &> (net);
 		  const wide_powers *o = old_sc ? old_sc->get_wide () : &zero_wide, *w = new_sc ? new_sc->get_wide () : &zero_wide;
-		  auto check = [&] (ID q) { return fits_packed (q, n.get (q) + w->get (q) - o->get (q)); };
+		  auto check = [&] (ID q) { int v = n.get (q) + w->get (q) - o->get (q);
+					    if (fits_packed (q, v)) return (true);
+					    overflow_prime = q, overflow_value = v; return (false); };
 		  uint32_t m = ~(uint32_t) _mm256_movemask_epi8 (_mm256_cmpeq_epi16 (_mm256_loadu_si256 ((const __m256i *) o->w16),
 										   _mm256_loadu_si256 ((const __m256i *) w->w16)));
 		  for (m &= 0x55555555; m; m &= m - 1) if (!check ((ID) (_tzcnt_u32 (m) / 2))) return (false);
@@ -1793,7 +1810,7 @@ public:
 		{ ctx->stats.moves_checked++;
 		  sigma_chain *o = old_power ? sigma_chain_database.get_sigma_chain (p, old_power) : NULL;
 		  sigma_chain *n = new_power ? prime_database.carefully_get_sigma_chain (p, new_power) : NULL;
-		  if (!chain_swap_fits (net, o, n)) ctx->stats.moves_overflowed++; }
+		  if (!chain_swap_fits (net, o, n)) ctx->stats.moves_overflowed++, diag_note (DIAG_OVERFLOW, overflow_prime, overflow_value); }
 	int kick_amount () { return (PERTURBATE_AMOUNT > 0 ? PERTURBATE_AMOUNT : 1 + (int) ctx->rs.next255 () % -PERTURBATE_AMOUNT); }
 
 	int work_on_semis (unsigned char *trial_small_powers, small_prime_powers *trial_net_powers, unsigned char *locked_list = NULL); // Work on the semi-small primes
@@ -3427,6 +3444,9 @@ int search_state::work_on_semis (
 			old_power = trial_small_powers[p];
 			new_power = old_power + trial_net_powers->get (blk, p);
 			net_stat (2, p, trial_net_powers->get (blk, p));
+			if (OVERFLOW_CHECK && !chain_swap_fits (*trial_net_powers, old_power ? sigma_chain_database.get_sigma_chain (p, old_power) : NULL,
+								 new_power > 0 ? prime_database.carefully_get_sigma_chain (p, new_power) : NULL))
+				diag_note (DIAG_SEMI, overflow_prime, overflow_value);
 			if (old_power) {
 				sc = sigma_chain_database.get_sigma_chain (p, old_power);
 				trial_net_powers->sub (sc->get_small_powers ());
@@ -3480,7 +3500,7 @@ void search_state::add2 (sigma_chain *sc)
 	wide_net[0] = *sc->get_wide ();
 	search_powers[0] = sc->get_power ();
 	search_depth = 0;
-	effective_pow2 = -net_powers[0].get2 ();
+	effective_pow2 = -sc->get_wide ()->get (0);	// Exact: a compact layout's packed field for 2 may not hold it
 	select_auto_multipliers (effective_pow2);
 }
 
@@ -3837,7 +3857,11 @@ bool search_state::unpacked_start ()
 		for (ID p = 0; p < NUM_SMALL_PRIMES; p++) {
 			int	net = w.get (p), power;
 			if (fits_packed (p, net)) continue;
-			if (p <= SEARCH_DEPTH || round == 8) { wide_live = false; st.pack_skipped++; return (false); }
+			if (p <= SEARCH_DEPTH || round == 8) {
+				wide_live = false; st.pack_skipped++; diag_note (DIAG_SKIP, p, net);
+				if (ctx->refind_multiplier) *ctx->out << "    Leaf skipped: " << prime_database.get_prime_string (p) << " net " << net << " does not fit\n";
+				return (false);
+			}
 			power = small_powers[p];
 			if (power) w.sub (sigma_chain_database.get_sigma_chain (p, power)->get_wide ());
 			power += net;
@@ -4908,7 +4932,7 @@ int __cdecl main (int argc, char *argv[])
 	if (effective_table) {		// -t: each 2^k's effective power (what is left to generate after 2's sigma chain)
 		for (int k = 1; k <= prime_database.get_sigma_chain_count (0); k++) {
 			sigma_chain *sc = prime_database.carefully_get_sigma_chain (0, k);
-			if (sc) std::cout << "Effective 2^" << k << ' ' << - sc->get_small_powers()->get2() << '\n';
+			if (sc) std::cout << "Effective 2^" << k << ' ' << - sc->get_wide ()->get (0) << '\n';
 		}
 	} else if (verifying) {
 		std::cout << "Verifying the mpfn database.\n" << std::flush;
@@ -4930,7 +4954,7 @@ int __cdecl main (int argc, char *argv[])
 		std::vector<int> effective_powers;
 		for (int k = 0; k <= prime_database.get_sigma_chain_count (0); k++) {
 			sigma_chain *sc = k ? prime_database.carefully_get_sigma_chain (0, k) : NULL;
-			effective_powers.push_back (sc ? - sc->get_small_powers()->get2() : 0);
+			effective_powers.push_back (sc ? - sc->get_wide ()->get (0) : 0);
 		}
 		for (i = pow2, misses = 0; ; i++) {
 			if (effective) {
@@ -5663,6 +5687,22 @@ pruned:			std::cout << "    FAIL: Pruned at prime: " << prime_database.get_prime
 	std::cout << "Found: " << st.winners << ", Not Found: " << count-st.winners << '\n';
 	std::cout << "Pruned: " << pruned << ", looped: " << looped << ", search failed: " << count-st.winners-pruned-looped << '\n';
 	std::cout << "Substitutions: " << st.subst_winners << ", Losers: " << st.losers << '\n';
+	if (UNPACKED_START)
+		std::cout << "Packed " << st.pack_leaves << " leaves, " << st.pack_corrected << " corrected (" << st.pack_corrections
+			  << " corrections), " << st.pack_skipped << " skipped\n";
+	if (OVERFLOW_CHECK) std::cout << "Overflowing moves: " << st.moves_overflowed << " of " << st.moves_checked << '\n';
+	for (int kind = 0; kind < DIAG_KINDS; kind++) {
+		bool any = false;
+		for (int p = 0; p < NUM_SMALL_PRIMES; p++) {
+			diag_count &d = diag_counts[kind][p];
+			if (!d.n) continue;
+			if (!any) std::cout << (kind == DIAG_SKIP ? "Leaves skipped, by prime (net range):" : kind == DIAG_OVERFLOW ? "Overflowing moves, by prime (net range):"
+						: "Overflowing semi fixes, by prime (net range):");
+			any = true;
+			std::cout << ' ' << prime_database.get_prime_string ((ID) p) << ':' << d.n << " (" << d.lo << ".." << d.hi << ')';
+		}
+		if (any) std::cout << '\n';
+	}
 }
 
 

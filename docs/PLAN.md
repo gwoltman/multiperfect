@@ -578,3 +578,10 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
   - more wac-a-mole primes in the original order (first 51 IDs): 48.27%; the usage-chosen 51 with all 168 primes: 46.3%.
   So the compact layouts cost nothing, but the wac-a-mole set matters: usage is the wrong criterion. Not yet tested:
   19 as the 6th search prime at depth 6 with the original wac-a-mole set; timing at depth 6 production settings.
+  - **Depth 6 by effective band (16 seeds, Nov 22):** the 8-word layouts lost 8-9 points above effective 256. Cause:
+    the effective power of 2 (which picks the ScoreMultipliers band, PerturbateLow, and -e's 2^k) was read from 2's
+    *packed* sigma chain, and a 9-bit field holds only -255..256, so it wrapped. Now read from the chain's exact wide
+    copy. After the fix layout8_wac43 matches the default to within about 1 point below 260 (-3.0 at 260-279);
+    layout12_wac43 (12 words, original 43 wac-a-mole IDs, 211 small primes = 125 original semis + 43 mediums most
+    often doubled) is within noise everywhere and +1.5 to +2 at effective 160-239. 19 as the 6th search prime costs
+    10-15 points at effective 60-179 and 3 at 200-259 (16 seeds; independent of the wrap).
