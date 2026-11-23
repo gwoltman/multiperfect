@@ -311,6 +311,10 @@ int	OVERFLOW_CHECK = 0;
 // many leaves were skipped because its net did not fit its field at the leaf's start (DIAG_SKIP), how many wac-a-mole
 // moves would overflow its field (DIAG_OVERFLOW, OverflowCheck=1), and the smallest and largest offending nets
 enum { DIAG_SKIP, DIAG_OVERFLOW, DIAG_SEMI, DIAG_KINDS };
+// Sigma chains a semi fix or a wac-a-mole move wanted but the database lacks (by small-prime ID and power), so they can be
+// added to data/chains; printed at the end of a search or refind.
+static std::atomic<long long> missing_chain[256][64];
+static inline void note_missing_chain (int p, int power) { if (power < 64) missing_chain[p][power]++; }
 struct diag_count { std::atomic<long long> n{0}; std::atomic<int> lo{1 << 30}, hi{-(1 << 30)}; };
 static diag_count diag_counts[DIAG_KINDS][256];
 static thread_local int overflow_prime;
@@ -928,6 +932,7 @@ struct search_stats {
 	unsigned long long traverse_ticks = 0;		// TSC ticks in traverse (walking and pruning the tree; never reset)
 	unsigned long long leaf_ticks = 0;		// ... in finish_search (wac-a-mole and the rest of each leaf)
 	unsigned long long woq_ticks = 0;		// ... in work_on_queue (part of leaf_ticks; PruneStats=1 only)
+	unsigned long long semi_ticks = 0;		// ... in work_on_semis (part of leaf_ticks; PruneStats=1 only)
 	long long pack_leaves = 0;		// UnpackedStart: leaves packed (never reset)
 	long long pack_corrected = 0;		// ... that needed a correction to fit the packed fields
 	long long pack_corrections = 0;		// ... corrections made
@@ -3463,7 +3468,8 @@ int search_state::work_on_semis (
 	small_prime_powers *trial_net_powers,
 	unsigned char *locked_list)
 {
-	int	i, blk, j, changed;
+	int	i, blk, j, changed = 0;
+	unsigned long long start = PRUNE_STATS ? __rdtsc () : 0;
 
 // Loop from bigger to smaller semi-small primes fixing sigma chains if out-of-balance
 // To prevent infinite loops, work on semi-small primes a limited number of times
@@ -3499,6 +3505,7 @@ int search_state::work_on_semis (
 				// Quiet: a missing chain keeps the old power
 				sc = prime_database.carefully_get_sigma_chain (p, new_power);
 				if (sc == NULL) {
+					note_missing_chain (p, new_power);
 					new_power = old_power;
 					sc = sigma_chain_database.get_sigma_chain (p, new_power);
 				}
@@ -3513,6 +3520,7 @@ int search_state::work_on_semis (
 		}
 	    }
 	}
+	if (PRUNE_STATS) ctx->stats.semi_ticks += __rdtsc () - start;
 	return (changed);
 }
 
@@ -4451,7 +4459,7 @@ int search_state::wac_a_mole (
 
 			// A move past the chain database (usually after a kick raised p) is skipped rather than ending the run
 			sigma_chain *new_sc = new_power ? prime_database.carefully_get_sigma_chain (p, new_power) : NULL;
-			if (new_power && new_sc == NULL) continue;
+			if (new_power && new_sc == NULL) { note_missing_chain (p, new_power); continue; }
 			if (OVERFLOW_CHECK && !perturbed) check_move (p, old_power, new_power, net_powers[SEARCH_DEPTH]);
 			if (old_power) {
 				sc = sigma_chain_database.get_sigma_chain (p, old_power);
@@ -4661,6 +4669,16 @@ void search_state::fix_locked_primes (
 // The skip and overflow diagnostics (end of -r, and of a search with OverflowCheck=1)
 static void print_diagnostics (search_stats &st)
 {
+	bool any_missing = false;
+	for (int p = 0; p < NUM_SMALL_PRIMES; p++)
+		for (int e = 0; e < 64; e++) {
+			long long n = missing_chain[p][e];
+			if (!n) continue;
+			if (!any_missing) std::cout << "Sigma chains wanted but missing (prime^power:times):";
+			any_missing = true;
+			std::cout << ' ' << prime_database.get_prime_string ((ID) p) << '^' << e << ':' << n;
+		}
+	if (any_missing) std::cout << '\n';
 	if (OVERFLOW_CHECK) std::cout << "Overflowing moves: " << st.moves_overflowed << " of " << st.moves_checked << '\n';
 	for (int kind = 0; kind < DIAG_KINDS; kind++) {
 		bool any = false;
@@ -5092,7 +5110,7 @@ int __cdecl main (int argc, char *argv[])
 			}
 		}
 		printSearchSummary ("Search", search_stats (), main_context.stats);
-		if (OVERFLOW_CHECK) print_diagnostics (main_context.stats);
+		print_diagnostics (main_context.stats);
 	}
 	return (0);
 }
@@ -5129,8 +5147,11 @@ void printSearchSummary (
 		unsigned long long w = after.woq_ticks - before.woq_ticks;
 		std::ostringstream wpct;
 		wpct << std::fixed << std::setprecision (1) << (l ? 100.0 * w / l : 0.0);
+		unsigned long long sm = after.semi_ticks - before.semi_ticks;
+		std::ostringstream spct;
+		spct << std::fixed << std::setprecision (1) << (l ? 100.0 * sm / l : 0.0);
 		std::cout << "; tree walk " << pct.str () << "% of CPU (" << t / 1000000 << "M ticks), leaves " << l / 1000000 << "M ticks"
-			  << " (medium-prime checks " << wpct.str () << "%)";
+			  << " (medium-prime checks " << wpct.str () << "%, semi fixes " << spct.str () << "%)";
 		if (UNPACKED_START)
 			std::cout << "; packed " << after.pack_leaves - before.pack_leaves << " leaves, " << after.pack_corrected - before.pack_corrected
 				  << " corrected (" << after.pack_corrections - before.pack_corrections << " corrections), "
@@ -6022,6 +6043,7 @@ void commit_stats (
 	st.traverse_ticks += u.traverse_ticks;
 	st.leaf_ticks += u.leaf_ticks;
 	st.woq_ticks += u.woq_ticks;
+	st.semi_ticks += u.semi_ticks;
 	st.pack_leaves += u.pack_leaves;
 	st.pack_corrected += u.pack_corrected;
 	st.pack_corrections += u.pack_corrections;
