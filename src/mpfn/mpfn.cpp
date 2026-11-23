@@ -909,6 +909,7 @@ struct random_stream {
 // Statistics accumulated across searches and printed every STATS calls of finish_search
 struct search_stats {
 	int	winners = 0;			// MPFNs found (directly or by substitution)
+	long long false_winners = 0;		// Balanced-looking states rejected by the exact check (a packed field overflowed)
 	int	subst_winners = 0;		// MPFNs found by substitution
 	int	losers = 0;			// finish_search calls that could not balance the small and medium powers
 	int	total_good = 0;			// finish_search calls that balanced (reset by the hyperpower loop)
@@ -1761,7 +1762,8 @@ public:
 	int isNewMPFN ();
 
 	// Print out a newly found MPFN!
-	void winner ();
+	bool winner ();
+	bool nets_are_exact_mpfn ();
 
 	// Finish off a search.  See if it results in a mpfn
 	void finish_search ();
@@ -3278,8 +3280,35 @@ int search_state::isNewMPFN ()
 	return (TRUE);
 }
 
-void search_state::winner ()
+// Are the small-prime nets really those of an MPFN?  isMPFN reads the packed fields, and a field that silently overflowed
+// (a compact layout's narrow semis) can make an unbalanced state look balanced.  Add up the exact (unpacked) chains of
+// every power in use and check them: everything zero except IDs 0..6, which may be positive.
+bool search_state::nets_are_exact_mpfn ()
 {
+	wide_powers w;
+	w.clear ();
+	sigma_chain *sc = sigma_chain_database.get_sigma_chain (0, search_powers[0]);
+	w.add (sc->get_wide ());
+	for (ID p = 1; p <= SEARCH_DEPTH; p++)
+		if (search_powers[p]) w.add (sigma_chain_database.get_sigma_chain (p, search_powers[p])->get_wide ());
+	for (ID p = SEARCH_DEPTH + 1; p < NUM_SMALL_PRIMES; p++)
+		if (small_powers[p]) w.add (sigma_chain_database.get_sigma_chain (p, small_powers[p])->get_wide ());
+	for (auto it = medium_powers_above_one.begin (); it != medium_powers_above_one.end (); it++)
+		w.add (sigma_chain_database.get_sigma_chain (it->first, it->second)->get_wide ());
+	for (ID p = 0; p < NUM_SMALL_PRIMES; p++) {
+		int v = w.get (p);
+		if (p <= 6 ? v < 0 : v != 0) return (false);
+	}
+	return (true);
+}
+
+// Print out a newly found MPFN (after checking it exactly).  Returns false, and prints nothing, for a false one.
+bool search_state::winner ()
+{
+	if (!nets_are_exact_mpfn ()) {
+		ctx->stats.false_winners++;
+		return (false);
+	}
 	*ctx->out << "\n\n";
 	if (NUM_KNOWN_MPFNS && isNewMPFN ()) *ctx->out << "Possible new ";
 	*ctx->out << "MPFN:\n";
@@ -3300,6 +3329,7 @@ void search_state::winner ()
 	}
 	*ctx->out << '|' << *this << "\n\n" << std::flush;
 	ctx->stats.winners++;
+	return (true);
 }
 
 int small_prime_powers::multiplier ()
@@ -3412,10 +3442,8 @@ void inline search_state::find_subst (
 			if ((unsigned char) j == sub->num_powers) {
 				*ctx->out << "Pre-substitution\n" << *this << '\n';
 				apply_subst (sub, direction, 1);
-				if (net_powers[SEARCH_DEPTH].isMPFN ()) {
-					winner ();
+				if (net_powers[SEARCH_DEPTH].isMPFN () && winner ())
 					ctx->stats.subst_winners++;
-				}
 				apply_subst (sub, !direction, 0);
 				break;
 			}
@@ -4041,8 +4069,7 @@ void search_state::finish_search_untimed ()
 
 	if (net_powers[SEARCH_DEPTH].isMPFN ()) {
 		//validate();
-		winner ();
-		if (continues) st.rebalance_winners++;
+		if (winner () && continues) st.rebalance_winners++;
 	}
 
 // Gather stats on how many substitutions work here
@@ -5063,7 +5090,10 @@ void printSearchSummary (
 		std::cout << " (" << pct.str () << "%)";
 	}
 	std::cout << ", " << after.winners - before.winners << " MPFNs (" << after.subst_winners - before.subst_winners
-		  << " by substitution).\n" << std::flush;
+		  << " by substitution)";
+	if (after.false_winners != before.false_winners)
+		std::cout << "; " << after.false_winners - before.false_winners << " false MPFNs rejected (overflowed fields)";
+	std::cout << ".\n" << std::flush;
 	if (CONTINUE_AFTER_BALANCE)
 		std::cout << what << " continuing: " << after.rebalanced - before.rebalanced << " more balanced states ("
 			  << after.rebalance_repeats - before.rebalance_repeats << " repeats), "
@@ -5965,6 +5995,7 @@ void commit_stats (
 {
 	st.winners += u.winners;
 	st.subst_winners += u.subst_winners;
+	st.false_winners += u.false_winners;
 	st.losers += u.losers;
 	st.total_good += u.total_good;
 	st.runs += u.runs;
