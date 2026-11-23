@@ -1825,6 +1825,7 @@ public:
 		{ ctx->stats.moves_checked++;
 		  sigma_chain *o = old_power ? sigma_chain_database.get_sigma_chain (p, old_power) : NULL;
 		  sigma_chain *n = new_power ? prime_database.carefully_get_sigma_chain (p, new_power) : NULL;
+		  if (new_power && n == NULL) return;	// No chain: the move is skipped, nothing changes
 		  if (!chain_swap_fits (net, o, n)) ctx->stats.moves_overflowed++, diag_note (DIAG_OVERFLOW, overflow_prime, overflow_value); }
 	int kick_amount () { return (PERTURBATE_AMOUNT > 0 ? PERTURBATE_AMOUNT : 1 + (int) ctx->rs.next255 () % -PERTURBATE_AMOUNT); }
 
@@ -3485,8 +3486,10 @@ int search_state::work_on_semis (
 			old_power = trial_small_powers[p];
 			new_power = old_power + trial_net_powers->get (blk, p);
 			net_stat (2, p, trial_net_powers->get (blk, p));
-			if (OVERFLOW_CHECK && !chain_swap_fits (*trial_net_powers, old_power ? sigma_chain_database.get_sigma_chain (p, old_power) : NULL,
-								 new_power > 0 ? prime_database.carefully_get_sigma_chain (p, new_power) : NULL))
+			// (A fix whose new chain is missing keeps the old power, below: nothing to check)
+			if (OVERFLOW_CHECK && (new_power <= 0 || prime_database.carefully_get_sigma_chain (p, new_power) != NULL) &&
+			    !chain_swap_fits (*trial_net_powers, old_power ? sigma_chain_database.get_sigma_chain (p, old_power) : NULL,
+					      new_power > 0 ? prime_database.carefully_get_sigma_chain (p, new_power) : NULL))
 				diag_note (DIAG_SEMI, overflow_prime, overflow_value);
 			if (old_power) {
 				sc = sigma_chain_database.get_sigma_chain (p, old_power);
