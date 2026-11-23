@@ -34,6 +34,11 @@ foreach(words 12 8 10)
   add_executable(${t} src/mpfn/mpfn.cpp src/chainbuild/chainbuild.cpp)
   target_include_directories(${t} PRIVATE src/mpfn src/chainbuild)
   target_compile_options(${t} PRIVATE ${MPFN_FLAGS})
+  if(MSVC)
+    # Debug information (mpfn.pdb) so a crash can print its stack
+    target_compile_options(${t} PRIVATE /Zi)
+    target_link_options(${t} PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+  endif()
   target_compile_definitions(${t} PRIVATE ${MPFN_DEFS} MPFN_WORDS=${words})
   # Link-time optimization (/GL /LTCG, -flto): about 1.2x faster search with MSVC
   if(MPFN_IPO)

@@ -1082,6 +1082,7 @@ struct small_prime_field { uint8_t word, shift, bits; int16_t zero; uint32_t mas
 small_prime_field small_prime_fields[MAX_SMALL_PRIMES];
 int	small_prime_value[MAX_SMALL_PRIMES];		// The prime of each small-prime ID
 uint64_t zerovals[NUM_SMALL_PRIME_WORDS];		// Each word with every field at zero (excess notation)
+uint64_t field_bits[NUM_SMALL_PRIME_WORDS];		// The bits of each word that belong to a field (all of them in the original layout)
 unsigned char inverse_bitfield_map[NUM_SMALL_PRIME_WORDS][64];	// The ID owning each bit
 // score_it: in each wac word, the low bit and the top bit of every scored field (ID >= 4), and where the word's scored
 // fields go in the needs-work mask (bit i of the mask is ID i + 4)
@@ -1147,6 +1148,15 @@ static void init_layout ()
 	if (err.empty () && LAYOUT.size () > NUM_SMALL_PRIME_WORDS)
 		err = std::to_string (LAYOUT.size ()) + " words, but this build has " + std::to_string (NUM_SMALL_PRIME_WORDS) + " (cmake -DMPFN_WORDS=n)";
 	memset (inverse_bitfield_map, 0, sizeof (inverse_bitfield_map));
+	// Unused bits at the top of a word would catch the carry when the word's top field overflows, and the semi code would
+	// then see an unbalanced field that belongs to no prime.  Give them to the word's last field (up to 16 bits), which
+	// keeps the arithmetic exact; field_bits masks out any that are left.
+	for (layout_word &lw : LAYOUT) {
+		int bits = 0;
+		for (const auto &pb : lw.fields) bits += pb.second;
+		if (!lw.fields.empty () && bits < 64) { int nb = lw.fields.back ().second + 64 - bits; lw.fields.back ().second = nb < 16 ? nb : 16; }
+	}
+	memset (field_bits, 0, sizeof (field_bits));
 	for (int w = 0; err.empty () && w < (int) LAYOUT.size (); w++) {
 		const layout_word &lw = LAYOUT[w];
 		if (lw.wac && !in_wac) { err = "a wac word follows a semi word"; break; }
@@ -1168,6 +1178,7 @@ static void init_layout ()
 			f.mask = (1u << b) - 1;
 			f.zero = (int16_t) ((1 << (b - 1)) - 1);
 			zerovals[w] |= (uint64_t) f.zero << shift;
+			field_bits[w] |= (b == 64 ? ~0ULL : ((1ULL << b) - 1)) << shift;
 			for (int j = shift; j < shift + b; j++) inverse_bitfield_map[w][j] = (unsigned char) id;
 			if (shift < 32 && shift + b > 32) LANES64 = true;
 			shift += b;
@@ -1315,12 +1326,12 @@ public:
 	// The highest semi-small block below blk that is not finished, or 0.  Branchless: the blocks finish in no predictable order.
 	int next_semi_block_needing_work (int blk) {
 		uint32_t unfinished = 0;
-		for (int w = NUM_WAC_A_MOLE_WORDS; w < NUM_SMALL_PRIME_WORDS; w++) unfinished |= (uint32_t) (c.Power64[w] != zerovals[w]) << w;
+		for (int w = NUM_WAC_A_MOLE_WORDS; w < NUM_SMALL_PRIME_WORDS; w++) unfinished |= (uint32_t) (((c.Power64[w] ^ zerovals[w]) & field_bits[w]) != 0) << w;
 		unfinished &= (1u << blk) - 1;
 		unsigned long r;
 		return (_BitScanReverse (&r, unfinished) ? (int) r : 0);
 	}
-	int is_semi_block_finished (int blk) { return (c.Power64[blk] == zerovals[blk]); }
+	int is_semi_block_finished (int blk) { return (((c.Power64[blk] ^ zerovals[blk]) & field_bits[blk]) == 0); }
 	int random_semi_in_block_needing_work (int blk, random_stream &rs)
 	{
 		int	r;
@@ -1328,7 +1339,7 @@ public:
 		// Get a random shift count
 		r = (int) rs.next255 () & 63;
 		// Apply random shift, find first set bit
-		_BitScanForward64 (&i, _rotr64 (c.Power64[blk] ^ zerovals[blk], r));
+		_BitScanForward64 (&i, _rotr64 ((c.Power64[blk] ^ zerovals[blk]) & field_bits[blk], r));
 		i = (i + r) & 63;
 		// Convert set bit into prime index
 		return (inverse_bitfield_map[blk][i]);
@@ -4617,8 +4628,43 @@ void search_state::fix_locked_primes (
 // Main entry point.  This starts the whole process
 //
 
+#ifdef _WIN32
+// A crash prints the faulting thread's stack (function, file and line when mpfn.pdb is next to mpfn.exe) before exiting
+#include <dbghelp.h>
+#pragma comment (lib, "dbghelp.lib")
+static LONG WINAPI crash_handler (EXCEPTION_POINTERS *ep)
+{
+	static std::atomic<int> once{0};
+	if (once++) return (EXCEPTION_EXECUTE_HANDLER);
+	HANDLE proc = GetCurrentProcess ();
+	SymSetOptions (SYMOPT_LOAD_LINES | SYMOPT_UNDNAME);
+	SymInitialize (proc, NULL, TRUE);
+	fprintf (stderr, "\nCrash: exception 0x%08lx at %p\n", ep->ExceptionRecord->ExceptionCode, ep->ExceptionRecord->ExceptionAddress);
+	CONTEXT ctx = *ep->ContextRecord;
+	STACKFRAME64 sf = {};
+	sf.AddrPC.Offset = ctx.Rip; sf.AddrPC.Mode = AddrModeFlat;
+	sf.AddrFrame.Offset = ctx.Rbp; sf.AddrFrame.Mode = AddrModeFlat;
+	sf.AddrStack.Offset = ctx.Rsp; sf.AddrStack.Mode = AddrModeFlat;
+	for (int i = 0; i < 32 && StackWalk64 (IMAGE_FILE_MACHINE_AMD64, proc, GetCurrentThread (), &sf, &ctx, NULL,
+						 SymFunctionTableAccess64, SymGetModuleBase64, NULL); i++) {
+		char buf[sizeof (SYMBOL_INFO) + 256];
+		SYMBOL_INFO *sym = (SYMBOL_INFO *) buf;
+		sym->SizeOfStruct = sizeof (SYMBOL_INFO); sym->MaxNameLen = 255;
+		DWORD64 disp = 0; DWORD ldisp = 0; IMAGEHLP_LINE64 line = {}; line.SizeOfStruct = sizeof (line);
+		const char *name = SymFromAddr (proc, sf.AddrPC.Offset, &disp, sym) ? sym->Name : "?";
+		if (SymGetLineFromAddr64 (proc, sf.AddrPC.Offset, &ldisp, &line)) fprintf (stderr, "  %s  %s:%lu\n", name, line.FileName, line.LineNumber);
+		else fprintf (stderr, "  %s  +0x%llx\n", name, (unsigned long long) disp);
+	}
+	fflush (stderr);
+	return (EXCEPTION_EXECUTE_HANDLER);
+}
+#endif
+
 int __cdecl main (int argc, char *argv[])
 {
+#ifdef _WIN32
+	SetUnhandledExceptionFilter (crash_handler);
+#endif
 	int	verifying, refinding, charting, effective, effective_table, print_layout_only, write_chains = 0, misses;
 	int	i, pow2, pow2end, argnum;
 
@@ -5434,7 +5480,8 @@ void readMpfnDatabase ()
 
 			eatwhite (s2);
 			bufp = buf;
-			while (isdigit (s2.peek ())) *bufp++ = s2.get ();
+			// (A big prime can be longer than buf: keep only what fits, it is not a small prime either way)
+			while (isdigit (s2.peek ())) { char c = (char) s2.get (); if (bufp < buf + sizeof (buf) - 1) *bufp++ = c; }
 			*bufp = 0;
 
 			if (buf[0] == 0) break;
@@ -5656,7 +5703,7 @@ void refindMpfnDatabase ()
 
 			eatwhite (s2);
 			bufp = buf;
-			while (isdigit (s2.peek ())) *bufp++ = s2.get ();
+			while (isdigit (s2.peek ())) { char c = (char) s2.get (); if (bufp < buf + sizeof (buf) - 1) *bufp++ = c; }
 			*bufp = 0;
 
 			if (buf[0]) {
