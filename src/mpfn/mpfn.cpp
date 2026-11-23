@@ -4655,6 +4655,24 @@ void search_state::fix_locked_primes (
 // Main entry point.  This starts the whole process
 //
 
+// The skip and overflow diagnostics (end of -r, and of a search with OverflowCheck=1)
+static void print_diagnostics (search_stats &st)
+{
+	if (OVERFLOW_CHECK) std::cout << "Overflowing moves: " << st.moves_overflowed << " of " << st.moves_checked << '\n';
+	for (int kind = 0; kind < DIAG_KINDS; kind++) {
+		bool any = false;
+		for (int p = 0; p < NUM_SMALL_PRIMES; p++) {
+			diag_count &d = diag_counts[kind][p];
+			if (!d.n) continue;
+			if (!any) std::cout << (kind == DIAG_SKIP ? "Leaves skipped, by prime (net range):" : kind == DIAG_OVERFLOW ? "Overflowing moves, by prime (net range):"
+						: "Overflowing semi fixes, by prime (net range):");
+			any = true;
+			std::cout << ' ' << prime_database.get_prime_string ((ID) p) << ':' << d.n << " (" << d.lo << ".." << d.hi << ')';
+		}
+		if (any) std::cout << '\n';
+	}
+}
+
 #ifdef _WIN32
 // A crash prints the faulting thread's stack (function, file and line when mpfn.pdb is next to mpfn.exe) before exiting
 #include <dbghelp.h>
@@ -5071,6 +5089,7 @@ int __cdecl main (int argc, char *argv[])
 			}
 		}
 		printSearchSummary ("Search", search_stats (), main_context.stats);
+		if (OVERFLOW_CHECK) print_diagnostics (main_context.stats);
 	}
 	return (0);
 }
@@ -5792,19 +5811,7 @@ pruned:			std::cout << "    FAIL: Pruned at prime: " << prime_database.get_prime
 	if (UNPACKED_START)
 		std::cout << "Packed " << st.pack_leaves << " leaves, " << st.pack_corrected << " corrected (" << st.pack_corrections
 			  << " corrections), " << st.pack_skipped << " skipped\n";
-	if (OVERFLOW_CHECK) std::cout << "Overflowing moves: " << st.moves_overflowed << " of " << st.moves_checked << '\n';
-	for (int kind = 0; kind < DIAG_KINDS; kind++) {
-		bool any = false;
-		for (int p = 0; p < NUM_SMALL_PRIMES; p++) {
-			diag_count &d = diag_counts[kind][p];
-			if (!d.n) continue;
-			if (!any) std::cout << (kind == DIAG_SKIP ? "Leaves skipped, by prime (net range):" : kind == DIAG_OVERFLOW ? "Overflowing moves, by prime (net range):"
-						: "Overflowing semi fixes, by prime (net range):");
-			any = true;
-			std::cout << ' ' << prime_database.get_prime_string ((ID) p) << ':' << d.n << " (" << d.lo << ".." << d.hi << ')';
-		}
-		if (any) std::cout << '\n';
-	}
+	print_diagnostics (st);
 }
 
 
