@@ -582,7 +582,7 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     the effective power of 2 (which picks the ScoreMultipliers band, PerturbateLow, and -e's 2^k) was read from 2's
     *packed* sigma chain, and a 9-bit field holds only -255..256, so it wrapped. Now read from the chain's exact wide
     copy. After the fix layout8_wac43 matches the default to within about 1 point below 260 (-3.0 at 260-279);
-    layout12_wac43 (12 words, original 43 wac-a-mole IDs, 211 small primes = 125 original semis + 43 mediums most
+    layout12_wac43 (since deleted; 12 words, original 43 wac-a-mole IDs, 211 small primes = 125 original semis + 43 mediums most
     often doubled) is within noise everywhere and +1.5 to +2 at effective 160-239. 19 as the 6th search prime costs
     10-15 points at effective 60-179 and 3 at 200-259 (16 seeds; independent of the wrap).
   - **19 as the 6th search prime (Nov 22):** the 8-14 point refind loss is all substitutions. Direct finds are the
