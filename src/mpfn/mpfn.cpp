@@ -2262,7 +2262,12 @@ ID prime_database::add (
 	int	prime)
 {
 	char	buf[15];
-	if (prime <= 16384) return (Map [get_hash_value (prime)]);
+	// Primes up to 16384 have distinct hash values, but a longer prime hashes by its last 5 digits and can share a
+	// bucket (398581 and 277): only take the bucket's first ID when it is this prime
+	if (prime <= 16384) {
+		ID i = Map [get_hash_value (prime)];
+		if (i != 0xFFFF && atoi (Array[i]->prime) == prime) return (i);
+	}
 	sprintf (buf, "%d", prime);
 	return (add (buf));
 }
