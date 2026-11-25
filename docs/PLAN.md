@@ -599,3 +599,19 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     effective 0-19 (18 small MPFNs, pruned every seed). So with matching substitutions 19 is at least as good as 17.
     Caveat: substitutions are harvested from the known MPFNs, so they inflate refind recall for either order; searches
     find few new MPFNs by substitution.
+  - **Layouts for high effective powers (Nov 25):** histogram data (default-layout 70-90% shells, effective
+    190-300, and the 12-word 19-first 280-289 run) ranks primes by how often they are doubled (power >= 2 at the
+    medium-prime checks). At effective 250-300, 62 primes are doubled >= 10% of the time (51 at 190-249). Two 12-word
+    layouts kept layout10's wac words: w4 (50 wac IDs, 156 semis ranked by that rate) and w5 (one more wac word of the
+    14 most-doubled semis, 64 wac IDs, 142 semis). Search slice at 2^329 (effective 288): w4 costs 1.16x layout10 per
+    slice (more semis to fix), w5 0.96x; nothing skipped, so 2:9 and the search fields are wide enough there.
+    Refind of the 936 known MPFNs at effective 240-299 (32 seeds) at equal time: layout10 with SettleCount 3500 17.8%,
+    w4 16.8%, w5 (SettleCount 3600) 15.4%. At equal SettleCount w5 is 2.6 points below layout10. So neither more semis
+    nor a fifth wac word pays at high effective powers; the time is better spent settling. A sixth wac word needs more
+    than 64 wac IDs (the needs-work mask is one 64-bit word) and was not tried.
+    layout10 review: its 4-bit semis are right (no semi overflows at 2^290). 179 (doubled 9.3% at 190-249) is in no
+    layout10 word; adding it as a 4-bit semi (with 398581 at 2 bits) and swapping 557/739 for 569/643 changed
+    effective 170-249 refind by -0.2 (28.1% vs 28.3%, 32 seeds), within noise, so layout10 stays.
+    Found while testing: a prime above 16384 hashes by its last 5 digits, and prime_database::add(int) returned the
+    first ID in a bucket for primes <= 16384, so a layout listing 398581 before 277 credited every chain's 277 to
+    398581 (fixed; no shipped layout was affected).
