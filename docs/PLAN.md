@@ -652,3 +652,11 @@ Missing chains are now checked before they are reported: a semi fix or unkicked 
 missing chain compares the read net with the exact one (a wrap could in theory skip the field's limit if a net
 changed by 2 or more in one step).  On a mismatch the request is counted as "wraps found by a missing chain" and not
 reported; a semi fix takes the exact power if that chain exists.  Kicks past the database are still reported.
+
+**Chains trimmed to known powers (Nov 26).**  `data/chains` now keeps p^e only if e <= (highest power of p in a
+known MPFN) + 2, or + 3 for p < 300; 2's chains (the searched 2^k) are all kept.  Known powers come from
+`data/mpfn.srt` plus the not-yet-merged finds in the run logs.  5055 chains of 2308 primes moved to
+`data/chains.unused` (967 of primes below 100, e.g. 3^151..250, 89^10..50; most of the rest powers 3..4 of
+primes above 1000 that no MPFN contains).  16333 raw entries left; chains168.db 5650 chains.  Goldens updated:
+search finds the same 23 MPFNs; refind finds -25..+25 of 6484 by configuration, pruning unchanged.  A search that
+needs a moved chain reports it (missing chains are now checked against the exact net).
