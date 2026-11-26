@@ -246,6 +246,7 @@ listing all of a 2^k's subtrees up front, as earlier builds did, took 15-18 GB a
 |---|---|
 | `data/chains` | Raw sigma chain factorizations (much of it from Ron Sorli). |
 | `data/chains168.db` | Processed sigma chains for 168 small primes, read by `mpfn`. Exactly the output of `massage` + `massage1` on `data/chains` (checked by the tests). |
+| `data/chains.unused` | Raw sigma chains (data/chains format) removed from `data/chains`: 219 high powers of semi-small primes added Nov 23-25, 2026 only because wrapped packed nets asked for them (see docs/PLAN.md). Not read by any program. |
 | `data/subst.db` | Substitutions that convert near-misses into MPFNs. |
 | `data/mpfn.db` | Known MPFNs (5986 entries: 5880 from 2022, 106 found Nov 2026), the master list; add new MPFNs here. |
 | `data/mpfn.srt` | `mpfn.db` sorted by `tools/sort_mpfn.py` (by power of 2, then 3, …), read by `mpfn`. |

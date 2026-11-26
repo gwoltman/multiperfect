@@ -638,3 +638,12 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     found no semi overflows left (only 17 at leaf start needing 17^17, which the first move now corrects). The exact sum
     agreed with every in-range packed net in 13.6M samples, trial moves included. Goldens unchanged. Many chains added in
     Nov from "missing" lists (521^15+, 1009^12+, 193^16+, ...) were requested only by wrapped nets.
+
+## Chains requested by wrapped nets removed (Nov 26)
+
+The 219 semi-small chains added Nov 23-25 (149^12.. through 2243^6..8, plus 191^12..13 and 271^12..14, semis when
+added) were all at powers above any known MPFN's (max 5) and were requested only because of wrapped packed nets
+(fixed in 0a3c456).  They are moved to `data/chains.unused`; `data/chains` is again its Nov 22 self plus the medium
+chains the effective 330-339 run lacked: 92723, 103231, 170641, 225289 at powers 1..3 and 26041^3, 26041^4.
+chains168.db rebuilt; 21491 is no longer a medium prime (it was met only in a removed chain), which changes the
+refind goldens' substitution lines only -- the same MPFNs are found.
