@@ -647,3 +647,8 @@ added) were all at powers above any known MPFN's (max 5) and were requested only
 chains the effective 330-339 run lacked: 92723, 103231, 170641, 225289 at powers 1..3 and 26041^3, 26041^4.
 chains168.db rebuilt; 21491 is no longer a medium prime (it was met only in a removed chain), which changes the
 refind goldens' substitution lines only -- the same MPFNs are found.
+
+Missing chains are now checked before they are reported: a semi fix or unkicked wac-a-mole move that wants a
+missing chain compares the read net with the exact one (a wrap could in theory skip the field's limit if a net
+changed by 2 or more in one step).  On a mismatch the request is counted as "wraps found by a missing chain" and not
+reported; a semi fix takes the exact power if that chain exists.  Kicks past the database are still reported.

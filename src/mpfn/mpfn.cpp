@@ -941,6 +941,7 @@ struct search_stats {
 	long long kicks_guarded = 0;		// ... skipped or shrunk because some net field would overflow
 	long long nets_at_limit = 0;		// Semi fixes and wac-a-mole moves that read a net at its field's limit (checked exactly)
 	long long nets_wrapped = 0;		// ... whose exact net did not fit the field (used instead of the wrapped one)
+	long long nets_wrap_missed = 0;		// Fixes and moves wanting a missing chain whose exact net differed (a wrap that skipped the limit)
 	long long kicks_done = 0;		// ... made
 	long long moves_checked = 0;		// OverflowCheck=1: wac-a-mole moves checked
 	long long moves_overflowed = 0;		// ... that overflowed a packed net field
@@ -3542,8 +3543,13 @@ int search_state::work_on_semis (
 				// Quiet: a missing chain keeps the old power
 				sc = prime_database.carefully_get_sigma_chain (p, new_power);
 				if (sc == NULL) {
-					note_missing_chain (p, new_power);
-					new_power = old_power;
+					// A wrap can in theory skip the field's limit (a net changed by 2 or more in one step), so check
+					// the exact net before reporting the chain as wanted.  A wrapped request takes the exact power
+					// when that chain exists.
+					int x = old_power + exact_net (p, trial_small_powers);
+					if (x == new_power) note_missing_chain (p, new_power);
+					else ctx->stats.nets_wrap_missed++;
+					new_power = x > 0 && x != new_power && prime_database.carefully_get_sigma_chain (p, x) != NULL ? x : old_power;
 					sc = sigma_chain_database.get_sigma_chain (p, new_power);
 				}
 				trial_net_powers->add (sc->get_small_powers ());
@@ -4496,7 +4502,13 @@ int search_state::wac_a_mole (
 
 			// A move past the chain database (usually after a kick raised p) is skipped rather than ending the run
 			sigma_chain *new_sc = new_power ? prime_database.carefully_get_sigma_chain (p, new_power) : NULL;
-			if (new_power && new_sc == NULL) { note_missing_chain (p, new_power); continue; }
+			if (new_power && new_sc == NULL) {
+				// Report only chains really wanted: an unkicked move's net is checked exactly (a wrap can in theory skip
+				// the field's limit).  Kicks past the database are reported as before.
+				if (!perturbed && exact_net (p, small_powers) != more_power) ctx->stats.nets_wrap_missed++;
+				else note_missing_chain (p, new_power);
+				continue;
+			}
 			if (OVERFLOW_CHECK && !perturbed) check_move (p, old_power, new_power, net_powers[SEARCH_DEPTH]);
 			if (old_power) {
 				sc = sigma_chain_database.get_sigma_chain (p, old_power);
@@ -5203,6 +5215,8 @@ void printSearchSummary (
 		if (after.nets_at_limit != before.nets_at_limit)
 			std::cout << "; nets at a field limit " << after.nets_at_limit - before.nets_at_limit << " ("
 				  << after.nets_wrapped - before.nets_wrapped << " wrapped)";
+		if (after.nets_wrap_missed != before.nets_wrap_missed)
+			std::cout << "; wraps found by a missing chain " << after.nets_wrap_missed - before.nets_wrap_missed;
 		std::cout << '\n' << std::flush;
 	}
 }
@@ -6094,6 +6108,7 @@ void commit_stats (
 	st.kicks_guarded += u.kicks_guarded;
 	st.nets_at_limit += u.nets_at_limit;
 	st.nets_wrapped += u.nets_wrapped;
+	st.nets_wrap_missed += u.nets_wrap_missed;
 	st.kicks_done += u.kicks_done;
 	st.moves_checked += u.moves_checked;
 	st.moves_overflowed += u.moves_overflowed;
