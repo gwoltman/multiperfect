@@ -660,3 +660,6 @@ known MPFN) + 2, or + 3 for p < 300; 2's chains (the searched 2^k) are all kept.
 primes above 1000 that no MPFN contains).  16333 raw entries left; chains168.db 5650 chains.  Goldens updated:
 search finds the same 23 MPFNs; refind finds -25..+25 of 6484 by configuration, pruning unchanged.  A search that
 needs a moved chain reports it (missing chains are now checked against the exact net).
+Search primes never report a missing chain, so primes below 25 keep every power under 1.33x their highest known
+power (3^..195, 5^..99, 7^..74, 11^..53, 13^..41, 17^..25, 19^..29, 23^..23): 107 chains back from chains.unused;
+chains168.db 6051 chains.  Goldens updated (search the same; refind -12..+21 of 6484, pruning unchanged).
