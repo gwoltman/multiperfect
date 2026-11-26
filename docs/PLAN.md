@@ -681,3 +681,8 @@ multiple of 3 bits).  `tools/layout_from_histograms.py` now runs it on every lay
   5 bits with the spare bits, 6 at 4) + 7 semi words, 147 semis (down to 0.199% doubled).  No wac/semi swap met the
   1.5x rule, so nothing was demoted.  63 semis on 43 rule-1/2 edges, all satisfied; 84 free agents.
 Both 12-word layouts run in `mpfn` (12 words) with heuristics_layout10.txt.  Not yet benchmarked.
+
+**Chains back for effective 340-349 (Nov 26).**  Its first three powers (2^383, 391, 393; new exe, so every
+request was checked against the exact net) wanted 85 chains, all of them trimmed earlier: powers 1-4 above the
+highest known (e.g. 227^7..10, 313^6..8, 337^6..8, 487^6..8, 17^26..27, 41^15..16).  All moved back from
+chains.unused; chains168.db 6187 chains.  The keep rule (known + 2, + 3 below 300) is too tight at these powers.
