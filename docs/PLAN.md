@@ -615,3 +615,11 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     Found while testing: a prime above 16384 hashes by its last 5 digits, and prime_database::add(int) returned the
     first ID in a bucket for primes <= 16384, so a layout listing 398581 before 277 credited every chain's 277 to
     398581 (fixed; no shipped layout was affected).
+  * Layout10 membership from the histograms (Nov 25, supersedes "layout10 stays" above). 179 had been a medium since
+    layout8 picked small primes by chain usage, but the search doubles it 9.4% of the time at effective 190-300.
+    tools/layout_from_histograms.py now classifies every prime by its doubled rate there: 431, 499, 631, 433 (wac,
+    doubled 7-11%) swapped with 271, 229, 191, 281 (semis, 19-31%); semis are the next 122 primes by doubled rate
+    (179, 569, 821, 643, 5167, 2017 in; 3541, 809, 839, 463, 823, 557, 541, 739, 1117, 2437 out to medium); 4 bits
+    where P(power >= 5) >= 1e-4; 398581 2 bits. Every wac prime except search prime 17 is now doubled more often than
+    every semi, and every semi more than every medium. Refind at effective 200-299 (2052 MPFNs, 16 seeds): 21.60%
+    against 21.08%. Rerun the tool as new histograms arrive.
