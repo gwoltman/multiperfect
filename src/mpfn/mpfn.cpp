@@ -939,6 +939,8 @@ struct search_stats {
 	long long pack_skipped = 0;		// ... leaves skipped (a search prime did not fit, a chain was missing, or no settling)
 	long long kicks = 0;			// Kicks wanted (a kick's turn came; never reset)
 	long long kicks_guarded = 0;		// ... skipped or shrunk because some net field would overflow
+	long long nets_at_limit = 0;		// Semi fixes and wac-a-mole moves that read a net at its field's limit (checked exactly)
+	long long nets_wrapped = 0;		// ... whose exact net did not fit the field (used instead of the wrapped one)
 	long long kicks_done = 0;		// ... made
 	long long moves_checked = 0;		// OverflowCheck=1: wac-a-mole moves checked
 	long long moves_overflowed = 0;		// ... that overflowed a packed net field
@@ -1415,6 +1417,7 @@ static_assert (WIDE16 > MAX_SEARCH_DEPTH, "2 and the search primes need 16-bit l
 
 // Does net value v fit small prime p's packed bit field?  (b bits hold -(2^(b-1)-1) .. 2^(b-1))
 static inline bool fits_packed (ID p, int v) { const small_prime_field &f = small_prime_fields[p]; return (v >= -f.zero && v <= (int) f.mask - f.zero); }
+static inline bool at_field_limit (ID p, int v) { const small_prime_field &f = small_prime_fields[p]; return (v == -f.zero || v == (int) f.mask - f.zero); }
 
 // Pack unpacked net powers (every value fits its field) into the excess-notation bit fields
 static void pack_net_powers (const wide_powers &w, small_prime_powers &out)
@@ -1835,6 +1838,19 @@ public:
 	int kick_amount () { return (PERTURBATE_AMOUNT > 0 ? PERTURBATE_AMOUNT : 1 + (int) ctx->rs.next255 () % -PERTURBATE_AMOUNT); }
 
 	int work_on_semis (unsigned char *trial_small_powers, small_prime_powers *trial_net_powers, unsigned char *locked_list = NULL); // Work on the semi-small primes
+	// Wrapped nets.  The packed words add exactly as integers, so a field that overflows (a semi over-held by 4 in a 3-bit
+	// field reads +4) only decodes wrong, and only until it is back in range.  The first wrap reads as the field's limit,
+	// so a fix or move that reads a limit takes the exact net, summed from the wide chains in use.  Without this the fix
+	// went the wrong way (+4 instead of -4, leaving -8, which reads 0) and ratcheted semis to powers like 521^20.
+	ID	trial_moved = (ID) -1;		// During a trial's work_on_semis: the wac-a-mole prime the trial moved ...
+	int	trial_moved_power = 0;		// ... and its trial power
+	int exact_net (ID q, const unsigned char *semi_powers);
+	int checked_net (ID q, int v, const unsigned char *semi_powers)
+		{ if (!at_field_limit (q, v)) return (v);
+		  ctx->stats.nets_at_limit++;
+		  int x = exact_net (q, semi_powers);
+		  if (x != v) ctx->stats.nets_wrapped++;
+		  return (x); }
 	sigma_chain *hyperhelper (ID i);
 	int find_hyperpower ();
 
@@ -3291,6 +3307,22 @@ int search_state::isNewMPFN ()
 	return (TRUE);
 }
 
+// The exact net power of small prime q: its power in all the chains in use (the wide copies cannot overflow).  semi_powers
+// holds the semi-small powers (small_powers, or a trial's copy, whose moved wac-a-mole prime is trial_moved).
+int search_state::exact_net (ID q, const unsigned char *semi_powers)
+{
+	int v = sigma_chain_database.get_sigma_chain (0, search_powers[0])->get_wide ()->get (q);
+	for (ID r = 1; r <= SEARCH_DEPTH; r++)
+		if (search_powers[r]) v += sigma_chain_database.get_sigma_chain (r, search_powers[r])->get_wide ()->get (q);
+	for (ID r = SEARCH_DEPTH + 1; r < NUM_SMALL_PRIMES; r++) {
+		int e = r >= WAC_A_MOLE_LIMIT ? semi_powers[r] : semi_powers != small_powers && r == trial_moved ? trial_moved_power : small_powers[r];
+		if (e) v += sigma_chain_database.get_sigma_chain (r, e)->get_wide ()->get (q);
+	}
+	for (auto it = medium_powers_above_one.begin (); it != medium_powers_above_one.end (); it++)
+		v += sigma_chain_database.get_sigma_chain (it->first, it->second)->get_wide ()->get (q);
+	return (v);
+}
+
 // Are the small-prime nets really those of an MPFN?  isMPFN reads the packed fields, and a field that silently overflowed
 // (a compact layout's narrow semis) can make an unbalanced state look balanced.  Add up the exact (unpacked) chains of
 // every power in use and check them: everything zero except IDs 0..6, which may be positive.
@@ -3495,7 +3527,7 @@ int search_state::work_on_semis (
 				continue;
 			}
 			old_power = trial_small_powers[p];
-			new_power = old_power + trial_net_powers->get (blk, p);
+			new_power = old_power + checked_net (p, trial_net_powers->get (blk, p), trial_small_powers);
 			net_stat (2, p, trial_net_powers->get (blk, p));
 			// (A fix whose new chain is missing keeps the old power, below: nothing to check)
 			if (OVERFLOW_CHECK && (new_power <= 0 || prime_database.carefully_get_sigma_chain (p, new_power) != NULL) &&
@@ -4440,7 +4472,7 @@ int search_state::wac_a_mole (
 			}
 			p = score1.get_next_work_needed (ctx->rs);
 			old_power = small_powers[p];
-			more_power = net_powers[SEARCH_DEPTH].get (p);
+			more_power = checked_net (p, net_powers[SEARCH_DEPTH].get (p), small_powers);
 			net_stat (2, p, more_power);
 
 			// Introduce a random perturbation.  This might knock us out of a loop and perhaps set us on course to find a real solution.
@@ -4500,7 +4532,7 @@ int search_state::wac_a_mole (
 			}
 			p = score1.get_next_work_needed (ctx->rs);
 			old_power = small_powers[p];
-			more_power = net_powers[SEARCH_DEPTH].get (p);
+			more_power = checked_net (p, net_powers[SEARCH_DEPTH].get (p), small_powers);
 			net_stat (2, p, more_power);
 
 // Introduce a random perturbation.  This might knock us out of a loop and perhaps set us on course to find a real solution.
@@ -4546,7 +4578,9 @@ int search_state::wac_a_mole (
 			if (OVERFLOW_CHECK && !perturbed) check_move (p, old_power, new_power, net_powers[SEARCH_DEPTH]);
 
 			// Score the changed power.  Negatively adjust the score if the next fix would undo the power change we just made.
+			trial_moved = p, trial_moved_power = new_power;
 			semis_changed = work_on_semis (trial_small_powers, &trial_net_powers, semis_locked_list);
+			trial_moved = (ID) -1;
 			score2.score_it (&trial_net_powers);
 			adjusted_score2 = score2.get_score () + semis_changed;
 			int	cs_new = 0;
@@ -5166,6 +5200,9 @@ void printSearchSummary (
 				  << " (" << after.kicks_guarded - before.kicks_guarded << " guarded)";
 		if (OVERFLOW_CHECK)
 			std::cout << "; overflowing moves " << after.moves_overflowed - before.moves_overflowed << " of " << after.moves_checked - before.moves_checked;
+		if (after.nets_at_limit != before.nets_at_limit)
+			std::cout << "; nets at a field limit " << after.nets_at_limit - before.nets_at_limit << " ("
+				  << after.nets_wrapped - before.nets_wrapped << " wrapped)";
 		std::cout << '\n' << std::flush;
 	}
 }
@@ -6055,6 +6092,8 @@ void commit_stats (
 	st.pack_skipped += u.pack_skipped;
 	st.kicks += u.kicks;
 	st.kicks_guarded += u.kicks_guarded;
+	st.nets_at_limit += u.nets_at_limit;
+	st.nets_wrapped += u.nets_wrapped;
 	st.kicks_done += u.kicks_done;
 	st.moves_checked += u.moves_checked;
 	st.moves_overflowed += u.moves_overflowed;

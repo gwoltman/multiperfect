@@ -627,3 +627,14 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     631 (doubled 11-13%) stayed at 3. Now 3n + F = 382 with the most semis whose F 4-bit fields cover every prime with
     P(power >= 5) >= 1e-4, the rest going to the most-doubled: 124 semis, 13 at 4 bits, none at 5. Refind 21.46%
     against 21.60% (same 16 seeds, within noise).
+  * Wrapped semi nets (Nov 26). The 230-249 0-70% run asked for 521^20..23, 523^18..21 (23M times at 2^305), 1009^17..20,
+    193^21..24 and 373^18..20; no known MPFN has any of them above the 4th power. Exact sums at 2^305 (debug build): 523's
+    net was -6..-10 while its 3-bit field read +2/-2, and the field above it was off by one. The packed words add exactly
+    as integers, so an overflowed field only decodes wrong while it is out of range: a semi over-held by 4 reads +4, the
+    fix raises it by 4 (true net -8, reads 0, "balanced"), and later steps ratchet it up the chain table. About 0.15% of
+    leaves at 2^305, each spinning for the rest of its settle count. Fix: a semi fix or wac-a-mole move that reads a net at
+    its field's limit (the first wrap always lands there) sums that prime's exact net from the wide chains in use and uses
+    it. At 2^305 (ZPrune6 8): 2741 limit reads per 148561 leaves, 292 wrapped and corrected, and the per-step overflow trace
+    found no semi overflows left (only 17 at leaf start needing 17^17, which the first move now corrects). The exact sum
+    agreed with every in-range packed net in 13.6M samples, trial moves included. Goldens unchanged. Many chains added in
+    Nov from "missing" lists (521^15+, 1009^12+, 193^16+, ...) were requested only by wrapped nets.
