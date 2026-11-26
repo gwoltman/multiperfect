@@ -63,54 +63,59 @@ def main():
     up = {u: longest(u, pred) for u in constrained}
     if max(down.values()) >= W: sys.exit(f"a chain needs {max(down.values()) + 1} words, only {W}")
 
-    word = {}
-    free_bits = [64] * W
-    # Place the disrupted before their disruptors (by longest path down), each in the roomiest word in
-    # [above its placed successors, W-1-up]: the range is never empty, since up[u] words stay free above it
-    for u in sorted(constrained, key=lambda u: (down[u], (W - 1 - up[u]) - down[u], order[u])):
-        lo = max([down[u]] + [word[v] + 1 for v in succ[u]])
-        hi = W - 1 - up[u]
-        cands = [w for w in range(lo, hi + 1) if free_bits[w] >= width[u]]
-        if not cands: sys.exit(f"no word for {u} in [{lo}, {hi}]")
-        w = max(cands, key=lambda w: (free_bits[w], -w))
-        word[u] = w; free_bits[w] -= width[u]
-
-    # Free agents: rule-3 edges to placed semis set a preferred range; then fill every word exactly to 64 bits
-    free = [p for p in semis if p not in word]
     s_succ, s_pred = defaultdict(set), defaultdict(set)
     for q, p in soft: s_succ[q].add(p); s_pred[p].add(q)
-    def pref(u):
-        lo = max([0] + [word[v] + 1 for v in s_succ[u] if v in word])
-        hi = min([W - 1] + [word[v] - 1 for v in s_pred[u] if v in word])
-        return lo, hi
+    free = [p for p in semis if p not in constrained]
     rule3 = [u for u in free if s_succ[u] | s_pred[u]]
     rest = [u for u in free if u not in rule3]
-    soft_ok = soft_bad = 0
-    # Exact fill: choose how many of the free agents that are not 3 bits wide each word takes, so that what is
-    # left of every word is a multiple of 3 bits; then place the free agents, rule-3 ones in their preferred range
-    odd = sorted((u for u in free if width[u] != 3), key=lambda u: (pref(u)[1] - pref(u)[0], order[u]))
-    import itertools
+    count = lambda b: sum(1 for p in semis if width[p] == b)
+    n4, n2 = count(4), count(2)
+    if count(3) + n4 + n2 != len(semis) or n2 > 1: sys.exit("widths must be 3 or 4 bits, plus at most one 2-bit field")
+
+    def place(A, tw):
+        """Place every semi given each word's number of 4-bit fields A[w] and the word tw holding the 2-bit field.
+        Returns (word map, rule-3 edges satisfied) or None."""
+        slots = [{4: A[w], 2: int(w == tw), 3: (64 - 4 * A[w] - 2 * (w == tw)) // 3} for w in range(W)]
+        word = {}
+        def put(u, cands):
+            cands = [w for w in cands if slots[w][width[u]]]
+            if not cands: return False
+            w = max(cands, key=lambda w: (slots[w][width[u]], sum(slots[w].values()), -w))
+            word[u] = w; slots[w][width[u]] -= 1; return True
+        # The disrupted before their disruptors (by longest path down), each in the roomiest word in
+        # [above its placed successors, W-1-up]: the range is never empty, since up[u] words stay free above it
+        for u in sorted(constrained, key=lambda u: (down[u], (W - 1 - up[u]) - down[u], order[u])):
+            lo = max([down[u]] + [word[v] + 1 for v in succ[u]])
+            if not put(u, range(lo, W - up[u])): return None
+        # Free agents: rule-3 edges to placed semis set a preferred range (tightest first), then the rest
+        def pref(u):
+            lo = max([0] + [word[v] + 1 for v in s_succ[u] if v in word])
+            hi = min([W - 1] + [word[v] - 1 for v in s_pred[u] if v in word])
+            return lo, hi
+        for u in sorted(rule3, key=lambda u: (width[u] == 3, pref(u)[1] - pref(u)[0], order[u])):
+            lo, hi = pref(u)
+            if not (put(u, range(lo, hi + 1)) or put(u, range(W))): return None
+        for u in sorted(rest, key=lambda u: (width[u] == 3, order[u])):
+            if not put(u, range(W)): return None
+        return word, sum(word[q] > word[p] for q, p in soft)
+
+    # Each word's 4-bit count a needs 64 - 4a (- 2 with the 2-bit field) divisible by 3; try the splits, most even first
+    def splits(w, left, tw):
+        if w == W:
+            if left == 0: yield ()
+            return
+        for a in range(0, left + 1):
+            if (64 - 4 * a - 2 * (w == tw)) % 3 == 0 and 64 - 4 * a - 2 * (w == tw) >= 0:
+                for r in splits(w + 1, left - a, tw): yield (a,) + r
+    combos = [(A, tw) for tw in (range(W) if n2 else [-1]) for A in splits(0, n4, tw)]
+    combos.sort(key=lambda c: max(c[0]) - min(c[0]))
     best = None
-    for combo in itertools.product(range(W), repeat=len(odd)) if len(odd) <= 8 else ():
-        fb = list(free_bits)
-        for u, w in zip(odd, combo): fb[w] -= width[u]
-        if all(b >= 0 and b % 3 == 0 for b in fb):
-            miss = sum(not (pref(u)[0] <= w <= pref(u)[1]) for u, w in zip(odd, combo) if u in rule3)
-            score = (miss, max(fb) - min(fb))
-            if best is None or score < best[0]: best = (score, combo)
-    if best is None: sys.exit(f"cannot fill the words exactly ({len(odd)} free agents not 3 bits, free bits {free_bits})")
-    for u, w in zip(odd, best[1]): word[u] = w; free_bits[w] -= width[u]
-    slots = [b // 3 for b in free_bits]
-    threes = [u for u in free if width[u] == 3]
-    for u in sorted((u for u in threes if u in rule3), key=lambda u: (pref(u)[1] - pref(u)[0], order[u])):
-        lo, hi = pref(u)
-        cands = [w for w in range(W) if slots[w]]
-        good = [w for w in cands if lo <= w <= hi]
-        w = max(good or cands, key=lambda w: (slots[w], -w))
-        word[u] = w; slots[w] -= 1
-    for u in sorted((u for u in threes if u not in rule3), key=lambda u: order[u]):
-        w = max(range(W), key=lambda w: (slots[w], -w))
-        word[u] = w; slots[w] -= 1
+    for A, tw in combos[:3000]:
+        r = place(A, tw)
+        if r and (best is None or r[1] > best[1]): best = r
+    if best is None: sys.exit("no exact packing satisfies rules 1 and 2")
+    word = best[0]
+    soft_ok = soft_bad = 0
     free_bits = [64 - sum(width[p] for p in semis if word[p] == k) for k in range(W)]
     if any(free_bits): sys.exit(f"words not exactly full: free bits {free_bits}")
     for q, p in soft:
@@ -123,11 +128,12 @@ def main():
     for k, i in enumerate(semi_words):
         new_words[i] = ('semi', sorted(((p, width[p]) for p in semis if word[p] == k), key=lambda f: order[f[0]]))
     with open(out, 'w') as f:
-        f.write(f"# {inp.replace(chr(92), '/').split('/')[-1]} with its semis reordered by tools/semi_order.py: a semi whose fix\n"
+        f.write("# Semis ordered by tools/semi_order.py: a semi whose fix\n"
                 "# disrupts another semi's net is in a later word (work_on_semis fixes the last word first).  Rule 1:\n"
                 "# p | q+1 (e.g. q = 2p-1), rule 2: p | q^2+q+1 (hard); rule 3: p | q^2+1 (placing free agents).\n")
         for line in header:
-            f.write(line + '\n')
+            if not any(k in line for k in ('semi_order.py', "disrupts another semi's net", 'rule 2: p | q^2+q+1')):
+                f.write(line + '\n')
         for c, fields in new_words:
             f.write(c + ' ' + ' '.join(f"{p}:{b}" for p, b in fields) + '\n')
     print(f"{len(semis)} semis: {len(constrained)} on {len(hard)} rule-1/2 edges (all satisfied), "

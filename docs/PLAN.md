@@ -663,3 +663,21 @@ needs a moved chain reports it (missing chains are now checked against the exact
 Search primes never report a missing chain, so primes below 25 keep every power under 1.33x their highest known
 power (3^..195, 5^..99, 7^..74, 11^..53, 13^..41, 17^..25, 19^..29, 23^..23): 107 chains back from chains.unused;
 chains168.db 6051 chains.  Goldens updated (search the same; refind -12..+21 of 6484, pruning unchanged).
+
+## Semi order rules; layout10 reordered; layout12 and layout12w (Nov 26)
+
+work_on_semis fixes the semi words from the last down (random order within a word), so a semi q whose fix changes
+semi p's net belongs in a later word than p.  `tools/semi_order.py` places the semis by George's rules -- rule 1:
+p | q+1 (e.g. q = 2p-1), rule 2: p | q^2+q+1 (both hard; the 1<->2 and 2<->3 fixes change these factors); rule 3:
+p | q^2+1 places the free agents -- packing every word exactly (each word's 4-bit count chosen so the rest is a
+multiple of 3 bits).  `tools/layout_from_histograms.py` now runs it on every layout it writes and takes
+`--semi-words N` and `--extra-wac`.  (q = 2p+1 never disrupts p at small powers: sigma(q^e) = e+1 mod p.)
+
+* **layout10** (official): same membership and widths, semis reordered: 66 semis on 44 rule-1/2 edges, all
+  satisfied; 58 free agents, 25 on rule-3 edges (26 of 34 rule-3 edges satisfied).
+* **layout12**: layout10's wac words + 8 semi words, 167 semis (43 more mediums promoted, down to 0.168% doubled);
+  95 semis on 68 rule-1/2 edges, all satisfied; 72 free agents.
+* **layout12w**: layout10's wac words + a 5th wac word with the 14 most-doubled semis (the 64-ID limit; 8 of them
+  5 bits with the spare bits, 6 at 4) + 7 semi words, 147 semis (down to 0.199% doubled).  No wac/semi swap met the
+  1.5x rule, so nothing was demoted.  63 semis on 43 rule-1/2 edges, all satisfied; 84 free agents.
+Both 12-word layouts run in `mpfn` (12 words) with heuristics_layout10.txt.  Not yet benchmarked.
