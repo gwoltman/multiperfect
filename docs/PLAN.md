@@ -623,3 +623,7 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
     where P(power >= 5) >= 1e-4; 398581 2 bits. Every wac prime except search prime 17 is now doubled more often than
     every semi, and every semi more than every medium. Refind at effective 200-299 (2052 MPFNs, 16 seeds): 21.60%
     against 21.08%. Rerun the tool as new histograms arrive.
+    Width fix: that version padded spare bits into 5-bit fields (419, doubled 6.9%, got 5) while 197, 601, 433 and
+    631 (doubled 11-13%) stayed at 3. Now 3n + F = 382 with the most semis whose F 4-bit fields cover every prime with
+    P(power >= 5) >= 1e-4, the rest going to the most-doubled: 124 semis, 13 at 4 bits, none at 5. Refind 21.46%
+    against 21.60% (same 16 seeds, within noise).
