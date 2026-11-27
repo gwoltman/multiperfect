@@ -698,3 +698,6 @@ counts.  The four runs on the trimmed chains printed 25 such chains, none before
 above the kept range (29^19, 31^22..23, 41^17..18, 53^13..14, 59^10..12, 61^13..14, 67^13, 73^11, 79^12, 101^10,
 157^10) and 547^7, 797^5, 907^5, 1117^5, 1699^5, 2341^4, 2887^4, 2939^4.  All moved back from chains.unused.
 Harvests now check both messages.
+
+**Chains from the 330-340 and 210-229 (l10o) runs (Nov 27).**  27 more (both reports): 67^14 83^10 137^9 137^10 139^10 151^10 193^9 257^9 331^7 337^9 373^8 433^8 439^7 619^6 631^7 631^8 641^6 683^6 769^6 811^6 883^5 919^5 929^4 1087^5 1171^7 1471^6 2657^4 
+All moved back from chains.unused.
