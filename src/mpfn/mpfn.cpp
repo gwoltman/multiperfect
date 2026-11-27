@@ -4004,7 +4004,9 @@ void search_state::finish_search_untimed ()
 
 	// Gather stats on resolving conflicts and average power-of-2
 	loopy = conflicted; if (loopy) st.badin++;
-	startpow2 = net_powers[SEARCH_DEPTH].get2();
+	// The exact net: with UnpackedStart the packed copy is not used until unpacked_start's first linear pass, and before
+	// that pass 2 can need more than its field holds (9 bits: -255..256 at effective 340+), so the packed copy wraps
+	startpow2 = UNPACKED_START ? wide_net[SEARCH_DEPTH].get (0) : net_powers[SEARCH_DEPTH].get2();
 
 	// Clear small powers from last finish_search attempt
 
