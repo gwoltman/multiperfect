@@ -701,3 +701,6 @@ Harvests now check both messages.
 
 **Chains from the 330-340 and 210-229 (l10o) runs (Nov 27).**  27 more (both reports): 67^14 83^10 137^9 137^10 139^10 151^10 193^9 257^9 331^7 337^9 373^8 433^8 439^7 619^6 631^7 631^8 641^6 683^6 769^6 811^6 883^5 919^5 929^4 1087^5 1171^7 1471^6 2657^4 
 All moved back from chains.unused.
+
+**15 more chains from the running 230-249, 350-359 (layout12) and 250-269 runs (Nov 27):** 23^24 37^18 37^19 79^13
+149^9 281^8 389^5 463^5 661^7 709^6 757^7 967^6 1609^5 2851^5 4861^4.  All moved back from chains.unused.
