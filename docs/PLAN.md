@@ -691,3 +691,10 @@ chains.unused; chains168.db 6187 chains.  The keep rule (known + 2, + 3 below 30
 most often 563^6, 439^6, 419^8, 619^5, 757^6, 523^8, 431^6, 821^5.  All moved back from chains.unused (data/chains
 16573 raw entries).  From now on every missing chain a checked run (missing-chain requests verified against the exact
 net) reports is added back, exactly the powers asked for.
+
+**"Sigma chain not found" chains back too (Nov 27).**  Besides the per-power "wanted but missing" summary, threads print
+"Sigma chain not found: p^e" (medium-power correction and other carefully_get lookups), which the summary never
+counts.  The four runs on the trimmed chains printed 25 such chains, none before the trim: wac primes 1-3 powers
+above the kept range (29^19, 31^22..23, 41^17..18, 53^13..14, 59^10..12, 61^13..14, 67^13, 73^11, 79^12, 101^10,
+157^10) and 547^7, 797^5, 907^5, 1117^5, 1699^5, 2341^4, 2887^4, 2939^4.  All moved back from chains.unused.
+Harvests now check both messages.
