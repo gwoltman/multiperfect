@@ -267,7 +267,8 @@ int	CONFLICT_WEIGHT = 0;
 // RepairNow=1 (needs MediumCounts=1): repair medium conflicts right after the wac-a-mole step that created them
 int	REPAIR_NOW = 0;
 // ConflictStats=1 (needs Threads=1): follow every medium conflict wac-a-mole creates and how it ends, and whether each
-// first-better-of trial creates one; print a summary with each stats line.  Does not change the search.
+// first-better-of trial creates one; print a summary with each stats line.  Does not change the search.  ConflictStats=2
+// also lists every medium's count of conflicts born (not just the 12 most conflicted).
 int	CONFLICT_STATS = 0;
 // HistogramFile=<file> (needs MediumCounts=1): append, after each 2^k, how often each medium prime was generated, how
 // often each small prime held each power, and the powers wac-a-mole tried for each wac-a-mole prime (sampled; cheap).
@@ -2777,7 +2778,9 @@ static void print_conflict_stats (std::ostream &out)
 	for (int i = 0; i < MAX_PRIME_DATABASE_SIZE; i++) if (c.by_medium[i]) top.push_back ({c.by_medium[i], i});
 	std::sort (top.rbegin (), top.rend ());
 	out << "  most conflicted:";
-	for (size_t i = 0; i < top.size () && i < 12; i++) out << ' ' << prime_database.get_prime_string ((ID) top[i].second) << '(' << pct (top[i].first, c.born) << ')';
+	for (size_t i = 0; i < top.size () && (i < 12 || CONFLICT_STATS >= 2); i++)		// ConflictStats=2: all, with counts
+		if (CONFLICT_STATS >= 2) out << ' ' << prime_database.get_prime_string ((ID) top[i].second) << ':' << top[i].first;
+		else out << ' ' << prime_database.get_prime_string ((ID) top[i].second) << '(' << pct (top[i].first, c.born) << ')';
 	out << '\n';
 	// Occupancy: share of sampled steps each medium was generated at least once, and twice or more
 	std::vector<std::pair<long long, int>> occ;
