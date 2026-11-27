@@ -686,3 +686,8 @@ Both 12-word layouts run in `mpfn` (12 words) with heuristics_layout10.txt.  Not
 request was checked against the exact net) wanted 85 chains, all of them trimmed earlier: powers 1-4 above the
 highest known (e.g. 227^7..10, 313^6..8, 337^6..8, 487^6..8, 17^26..27, 41^15..16).  All moved back from
 chains.unused; chains168.db 6187 chains.  The keep rule (known + 2, + 3 below 300) is too tight at these powers.
+
+**More chains back from the full 340-349 run (Nov 26).**  All 13 powers (0 MPFNs) wanted 48 more trimmed chains,
+most often 563^6, 439^6, 419^8, 619^5, 757^6, 523^8, 431^6, 821^5.  All moved back from chains.unused (data/chains
+16573 raw entries).  From now on every missing chain a checked run (missing-chain requests verified against the exact
+net) reports is added back, exactly the powers asked for.
