@@ -3989,14 +3989,19 @@ bool search_state::unpacked_start ()
 			if (p == HYPERPOWER) continue;
 			more_power = w.get (p);
 			net_stat (0, p, more_power);
-			more_power += LINEAR_HYPERPOWER;
-			if (more_power == 0) continue;
 			power = small_powers[p];
+			// LinearHyperpower: overpower by that much when the chain exists (the row may be NULL or short when
+			// BuildChains trims the database); otherwise make the normal change
+			if (LINEAR_HYPERPOWER && power + more_power + LINEAR_HYPERPOWER > 0 &&
+			    prime_database.carefully_get_sigma_chain (p, power + more_power + LINEAR_HYPERPOWER) != NULL)
+				more_power += LINEAR_HYPERPOWER;
+			if (more_power == 0) continue;
 			if (power) w.sub (sigma_chain_database.get_sigma_chain (p, power)->get_wide ());
 			power += more_power;
 			if (power <= 0) power = 0;
 			else {
-				sc = sigma_chain_database.semi_carefully_get_sigma_chain (p, power);
+				// Bounds-checked: wide nets (LinearHyperpower especially) can go past the row's 16-chain padding
+				sc = sigma_chain_database.carefully_get_sigma_chain (p, power);
 				if (sc == NULL) { wide_live = false; st.pack_skipped++; return (false); }
 				w.add (sc->get_wide ());
 			}
@@ -4097,9 +4102,11 @@ void search_state::finish_search_untimed ()
 			if (p == HYPERPOWER) continue;
 			more_power = net_powers[SEARCH_DEPTH].get(p);
 			net_stat (pass > 0, p, more_power);
-			if (pass == 0) more_power += LINEAR_HYPERPOWER;
-			if (more_power == 0) continue;
 			power = small_powers[p];
+			if (pass == 0 && LINEAR_HYPERPOWER && power + more_power + LINEAR_HYPERPOWER > 0 &&
+			    prime_database.carefully_get_sigma_chain (p, power + more_power + LINEAR_HYPERPOWER) != NULL)
+				more_power += LINEAR_HYPERPOWER;
+			if (more_power == 0) continue;
 //*ctx->out << prime_database.get_prime_string (p) << " from " << power << " to " << power+more_power << '\n';
 			if (power) {
 				sc = sigma_chain_database.get_sigma_chain (p, power);
