@@ -266,6 +266,16 @@ int	MEDIUM_COUNTS_CHECK = 0;
 int	CONFLICT_WEIGHT = 0;
 // RepairNow=1 (needs MediumCounts=1): repair medium conflicts right after the wac-a-mole step that created them
 int	REPAIR_NOW = 0;
+// BestOf=n (Strategy 2 and 4): score n trials (different primes) and take the best, instead of the first better of
+// FirstBestTrials.  If the best is more than MaxWorseScore worse, keep trying single trials as first-better does.
+int	BEST_OF = 0;
+// BrokenWeight=b: a trial's score adds b for each wac-a-mole prime it moves out of balance (balanced before the trial)
+int	BROKEN_WEIGHT = 0;
+// LeafSample=n (benchmarks): run wac-a-mole on 1 leaf in n only, chosen by a hash of the leaf's search powers (the same
+// leaves whatever the other options).  BalanceStats=1: add to each 2^k's summary the deficits of the balanced runs
+// and how close the others came (the fewest wac-a-mole primes out of balance after an accepted move).
+int	LEAF_SAMPLE = 0;
+int	BALANCE_STATS = 0;
 // ConflictStats=1 (needs Threads=1): follow every medium conflict wac-a-mole creates and how it ends, and whether each
 // first-better-of trial creates one; print a summary with each stats line.  Does not change the search.  ConflictStats=2
 // also lists every medium's count of conflicts born (not just the 12 most conflicted).
@@ -949,6 +959,10 @@ struct search_stats {
 	long long rebalanced = 0;		// ContinueAfterBalance: new balanced states found after the first (never reset)
 	long long rebalance_repeats = 0;	// ... balanced states already seen at this leaf
 	long long rebalance_winners = 0;	// ... MPFNs found from them
+	long long balance_deficit[5] = {0};	// BalanceStats: balanced runs by deficit (sum of 2's and the search primes' negative nets) 0,1,2,3,4+
+	long long balance_deficit_sum = 0;	// ... the sum of those deficits
+	long long balance_neg[MAX_SEARCH_DEPTH+1] = {0};	// ... the part of it from each of 2 and the search primes
+	long long min_need[6] = {0};		// BalanceStats: runs by the fewest wac-a-mole primes out of balance they reached 0..4, 5+
 };
 
 // State that outlives a single search_state: refind and the search loop create a search_state per known MPFN or power
@@ -1517,6 +1531,9 @@ public:
 	// Return number of wac-a-mole primes not in balance (needing work)
 	int get_num_needing_work () { return num_needing_work; }
 
+	// The mask of wac-a-mole primes needing work (bit i: ID i + 4; get_next_work_needed clears the bits it returns)
+	uint64_t get_needs_work_mask () { return needs_work_mask; }
+
 	// Return the next random wac-a-mole prime to work on
 	int get_next_work_needed (random_stream &rs) {
 		unsigned int r;      // Random number from 0 to num_needing_work-1
@@ -1785,6 +1802,7 @@ public:
 	int	data_step_base = 0;			// ... steps used before the current wac_a_mole call
 	void data_nets (std::ostream &os);
 	int	wam_count = 0;				// wac_a_mole's steps left when it returned
+	int	wam_min_need = 0;			// BalanceStats: the fewest wac-a-mole primes out of balance after an accepted move
 	int	effective_pow2 = 0;			// Powers of 2 left to generate after 2's sigma chain (set by add2)
 	int	trace_min = 1 << 30, trace_min_step = 0;	// RefindTrace: closest distance to the target's small powers, and when
 	int	trace_distance ();
@@ -4011,6 +4029,13 @@ void search_state::finish_search_untimed ()
 	// that pass 2 can need more than its field holds (9 bits: -255..256 at effective 340+), so the packed copy wraps
 	startpow2 = UNPACKED_START ? wide_net[SEARCH_DEPTH].get (0) : net_powers[SEARCH_DEPTH].get2();
 
+	// LeafSample: only 1 leaf in n, by a hash of the search powers
+	if (LEAF_SAMPLE > 1) {
+		uint64_t h = 1469598103934665603ULL;
+		for (ID q = 0; q <= SEARCH_DEPTH; q++) h = (h ^ (uint64_t) search_powers[q]) * 1099511628211ULL;
+		if ((h >> 16) % LEAF_SAMPLE) { wide_live = false; return; }
+	}
+
 	// Clear small powers from last finish_search attempt
 
 // If requested, find a large prime that we will increase the power of.
@@ -4081,8 +4106,19 @@ void search_state::finish_search_untimed ()
 	}
 	for ( ; ; ) {
 	data_step_base = SETTLE_COUNT - budget;
+	wam_min_need = 1 << 30;
 	result = wac_a_mole (STRATEGY == 2 || STRATEGY == 4, STRATEGY >= 3, budget);
 	budget = wam_count;
+	if (BALANCE_STATS && continues == 0) {
+		int	m = result ? 0 : wam_min_need;
+		st.min_need[m < 5 ? m : 5]++;
+		if (result) {
+			int	d = 0;
+			for (ID q = 0; q <= SEARCH_DEPTH; q++) { int v = q ? net_powers[SEARCH_DEPTH].get (q) : net_powers[SEARCH_DEPTH].get2 (); if (v < 0) d -= v, st.balance_neg[q] -= v; }
+			st.balance_deficit[d < 4 ? d : 4]++;
+			st.balance_deficit_sum += d;
+		}
+	}
 	if (CONFLICT_STATS) {
 		cstats.runs++;
 		if (result) cstats.runs_balanced++;
@@ -4534,6 +4570,14 @@ int search_state::wac_a_mole (
 		uint64_t cs_base_dirty[(MAX_PRIME_DATABASE_SIZE+63)/64];
 		int	cs_trials = 0, cs_any_clean = 0;
 		if (CONFLICT_STATS) { medium_sync (small_powers); memcpy (cs_base_dirty, medium_track.dirty, sizeof (cs_base_dirty)); }
+		uint64_t base_need = score1.get_needs_work_mask ();	// BrokenWeight: the primes out of balance before the trials
+		// BestOf: the best trial so far
+		bool	best_valid = false, applied = false;
+		int	best_adj = 0, best_tries = 0, best_semis_changed = 0, best_new_power = 0;
+		ID	best_p = 0;
+		unsigned char best_semis[MAX_SMALL_PRIMES];
+		small_prime_powers best_net;
+		score_and_select best_score;
 		for (pass = 0; ; pass++) {
 			ID	p;
 			int	old_power, more_power, new_power, use_it;
@@ -4600,6 +4644,7 @@ int search_state::wac_a_mole (
 			trial_moved = (ID) -1;
 			score2.score_it (&trial_net_powers);
 			adjusted_score2 = score2.get_score () + semis_changed;
+			if (BROKEN_WEIGHT) adjusted_score2 += BROKEN_WEIGHT * (int) _mm_popcnt_u64 (score2.get_needs_work_mask () & ~base_need);
 			int	cs_new = 0;
 			if (CONFLICT_WEIGHT || CONFLICT_STATS) {	// The trial's powers: p changed, and the semis work_on_semis changed
 				unsigned char trial_powers[MAX_SMALL_PRIMES];
@@ -4628,6 +4673,20 @@ int search_state::wac_a_mole (
 				use_it = TRUE;
 				perturbate_count = perturbate;
 			}
+			// BestOf: keep the best of BEST_OF trials; take it once BEST_OF are scored (or no other primes are left), unless it is
+			// horribly worse, then keep scoring single trials until the best so far is acceptable
+			else if (BEST_OF) {
+				if (!best_valid || adjusted_score2 < best_adj) {
+					best_valid = true, best_adj = adjusted_score2, best_p = p, best_new_power = new_power;
+					best_semis_changed = semis_changed;
+					memcpy (best_semis+WAC_A_MOLE_LIMIT, trial_small_powers+WAC_A_MOLE_LIMIT, NUM_SEMI_SMALL_PRIMES*sizeof (unsigned char));
+					best_net = trial_net_powers;
+					best_score = score2;
+				}
+				if (++best_tries < BEST_OF && score1.get_num_needing_work () != 0) continue;
+				if (best_adj - adjusted_score1 > MAX_WORSE_SCORE && score1.get_num_needing_work () != 0) continue;
+				break;		// Applied below
+			}
 			// If there are no other primes to try -- use this change
 			else if (score1.get_num_needing_work () == 0)
 				use_it = TRUE;
@@ -4654,9 +4713,19 @@ int search_state::wac_a_mole (
 				net_powers[SEARCH_DEPTH] = trial_net_powers;
 				score1 = score2;
 				small_powers[p] = (unsigned char) new_power;
+				applied = true;
 				break;
 			}
 		}
+		if (BEST_OF && best_valid && !applied) {
+			memcpy (small_powers+WAC_A_MOLE_LIMIT, best_semis+WAC_A_MOLE_LIMIT, NUM_SEMI_SMALL_PRIMES*sizeof (unsigned char));
+			net_powers[SEARCH_DEPTH] = best_net;
+			score1 = best_score;
+			small_powers[best_p] = (unsigned char) best_new_power;
+			semis_changed = best_semis_changed;
+			applied = true;
+		}
+		if (applied && score1.get_num_needing_work () < wam_min_need) wam_min_need = score1.get_num_needing_work ();
 	}
 }
 
@@ -4888,6 +4957,10 @@ int __cdecl main (int argc, char *argv[])
 	MEDIUM_COUNTS = IniGetInt (INI_FILE, "MediumCounts", 1);
 	MEDIUM_COUNTS_CHECK = IniGetInt (INI_FILE, "MediumCountsCheck", 0);
 	CONFLICT_WEIGHT = IniGetInt (INI_FILE, "ConflictWeight", 0);
+	BEST_OF = IniGetInt (INI_FILE, "BestOf", 0);
+	BROKEN_WEIGHT = IniGetInt (INI_FILE, "BrokenWeight", 0);
+	LEAF_SAMPLE = IniGetInt (INI_FILE, "LeafSample", 0);
+	BALANCE_STATS = IniGetInt (INI_FILE, "BalanceStats", 0);
 	REPAIR_NOW = IniGetInt (INI_FILE, "RepairNow", 0);
 	CONFLICT_STATS = IniGetInt (INI_FILE, "ConflictStats", 0);
 	IniGetString (INI_FILE, "HistogramFile", HISTOGRAM_FILE, sizeof (HISTOGRAM_FILE), "");
@@ -5190,6 +5263,23 @@ void printSearchSummary (
 	if (after.false_winners != before.false_winners)
 		std::cout << "; " << after.false_winners - before.false_winners << " false MPFNs rejected (overflowed fields)";
 	std::cout << ".\n" << std::flush;
+	if (BALANCE_STATS) {
+		long long nb = 0;
+		for (int d = 0; d < 5; d++) nb += after.balance_deficit[d] - before.balance_deficit[d];
+		std::cout << what << " balance: deficits of the balanced runs 0/1/2/3/4+";
+		for (int d = 0; d < 5; d++) std::cout << (d ? "/" : " ") << after.balance_deficit[d] - before.balance_deficit[d];
+		std::ostringstream mean;
+		mean << std::fixed << std::setprecision (2) << (nb ? (double) (after.balance_deficit_sum - before.balance_deficit_sum) / nb : 0.0);
+		std::cout << " (mean " << mean.str () << ", by prime";
+		for (ID q = 0; q <= SEARCH_DEPTH; q++) {
+			std::ostringstream m;
+			m << std::fixed << std::setprecision (2) << (nb ? (double) (after.balance_neg[q] - before.balance_neg[q]) / nb : 0.0);
+			std::cout << ' ' << prime_database.get_prime_string (q) << ':' << m.str ();
+		}
+		std::cout << "); runs by fewest primes out of balance 0/1/2/3/4/5+";
+		for (int d = 0; d < 6; d++) std::cout << (d ? "/" : " ") << after.min_need[d] - before.min_need[d];
+		std::cout << '\n' << std::flush;
+	}
 	if (CONTINUE_AFTER_BALANCE)
 		std::cout << what << " continuing: " << after.rebalanced - before.rebalanced << " more balanced states ("
 			  << after.rebalance_repeats - before.rebalance_repeats << " repeats), "
@@ -6120,6 +6210,10 @@ void commit_stats (
 	st.rebalanced += u.rebalanced;
 	st.rebalance_repeats += u.rebalance_repeats;
 	st.rebalance_winners += u.rebalance_winners;
+	for (int d = 0; d < 5; d++) st.balance_deficit[d] += u.balance_deficit[d];
+	st.balance_deficit_sum += u.balance_deficit_sum;
+	for (int d = 0; d <= MAX_SEARCH_DEPTH; d++) st.balance_neg[d] += u.balance_neg[d];
+	for (int d = 0; d < 6; d++) st.min_need[d] += u.min_need[d];
 	if (STATS != 0 && st.statscount >= STATS) {
 		out << "Good: " << st.loop_free << " / " << st.good;
 		if (SEARCH_LOOPS && st.badin > 0) out << ", delooped: " << st.delooped << " / " << st.badin;
