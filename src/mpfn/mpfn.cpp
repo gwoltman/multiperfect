@@ -947,6 +947,8 @@ struct random_stream {
 };
 
 // Statistics accumulated across searches and printed every STATS calls of finish_search
+#define BAL_BINS 13	// BalanceStats deficit histogram: 0..11 and 12+
+
 struct search_stats {
 	int	winners = 0;			// MPFNs found (directly or by substitution)
 	long long false_winners = 0;		// Balanced-looking states rejected by the exact check (a packed field overflowed)
@@ -984,7 +986,7 @@ struct search_stats {
 	long long rebalanced = 0;		// ContinueAfterBalance: new balanced states found after the first (never reset)
 	long long rebalance_repeats = 0;	// ... balanced states already seen at this leaf
 	long long rebalance_winners = 0;	// ... MPFNs found from them
-	long long balance_deficit[5] = {0};	// BalanceStats: balanced runs by deficit (sum of 2's and the search primes' negative nets) 0,1,2,3,4+
+	long long balance_deficit[BAL_BINS] = {0};	// BalanceStats: balanced runs by deficit (sum of 2's and the search primes' negative nets) 0..11,12+
 	long long balance_deficit_sum = 0;	// ... the sum of those deficits
 	long long balance_neg[MAX_SEARCH_DEPTH+1] = {0};	// ... the part of it from each of 2 and the search primes
 	long long min_need[6] = {0};		// BalanceStats: runs by the fewest wac-a-mole primes out of balance they reached 0..4, 5+
@@ -4160,7 +4162,7 @@ void search_state::finish_search_untimed ()
 		if (result) {
 			int	d = 0;
 			for (ID q = 0; q <= SEARCH_DEPTH; q++) { int v = q ? net_powers[SEARCH_DEPTH].get (q) : net_powers[SEARCH_DEPTH].get2 (); if (v < 0) d -= v, st.balance_neg[q] -= v; }
-			st.balance_deficit[d < 4 ? d : 4]++;
+			st.balance_deficit[d < BAL_BINS-1 ? d : BAL_BINS-1]++;
 			st.balance_deficit_sum += d;
 		}
 	}
@@ -5330,9 +5332,9 @@ void printSearchSummary (
 	std::cout << ".\n" << std::flush;
 	if (BALANCE_STATS) {
 		long long nb = 0;
-		for (int d = 0; d < 5; d++) nb += after.balance_deficit[d] - before.balance_deficit[d];
-		std::cout << what << " balance: deficits of the balanced runs 0/1/2/3/4+";
-		for (int d = 0; d < 5; d++) std::cout << (d ? "/" : " ") << after.balance_deficit[d] - before.balance_deficit[d];
+		for (int d = 0; d < BAL_BINS; d++) nb += after.balance_deficit[d] - before.balance_deficit[d];
+		std::cout << what << " balance: deficits of the balanced runs 0.." << BAL_BINS-2 << "/" << BAL_BINS-1 << "+";
+		for (int d = 0; d < BAL_BINS; d++) std::cout << (d ? "/" : " ") << after.balance_deficit[d] - before.balance_deficit[d];
 		std::ostringstream mean;
 		mean << std::fixed << std::setprecision (2) << (nb ? (double) (after.balance_deficit_sum - before.balance_deficit_sum) / nb : 0.0);
 		std::cout << " (mean " << mean.str () << ", by prime";
@@ -6283,7 +6285,7 @@ void commit_stats (
 	st.rebalanced += u.rebalanced;
 	st.rebalance_repeats += u.rebalance_repeats;
 	st.rebalance_winners += u.rebalance_winners;
-	for (int d = 0; d < 5; d++) st.balance_deficit[d] += u.balance_deficit[d];
+	for (int d = 0; d < BAL_BINS; d++) st.balance_deficit[d] += u.balance_deficit[d];
 	st.balance_deficit_sum += u.balance_deficit_sum;
 	for (int d = 0; d <= MAX_SEARCH_DEPTH; d++) st.balance_neg[d] += u.balance_neg[d];
 	for (int d = 0; d < 6; d++) st.min_need[d] += u.min_need[d];
