@@ -388,6 +388,31 @@ int	SEARCH_WEIGHTS[MAX_SEARCH_DEPTH+1] = {0};	// SearchWeights: score weight of 
 // original w * |net| (and Weight2's band for 2).
 int	SCORE_BAND = 0;
 int	SCORE_QUAD = 0;
+// ScoreZ=c: add c * z^2 to each of 2's and the search primes' costs, where z = off / sigma and sigma is the rms change of
+// the prime's net per accepted wac-a-mole move (BalanceStats; nearly the same from effective 2^215 to 2^350): a search
+// prime far out of balance for its usual step costs much more than one a few steps out.  SearchSigma=s2,s3,s5,...
+// (2 and the search primes by ID) overrides the built-in sigmas.
+float	SCORE_Z = 0.0f;
+float	SEARCH_SIGMA[16] = {0};		// 0: the built-in sigma for that prime
+extern int small_prime_value[];
+static float search_sigma (int p)
+{
+	if (SEARCH_SIGMA[p] > 0.0f) return (SEARCH_SIGMA[p]);
+	static const struct { int q; float s; } t[] = {{2, 4.0f}, {3, 1.86f}, {5, 1.40f}, {7, 1.08f}, {11, 0.76f}, {13, 0.70f},
+						       {17, 0.58f}, {19, 0.48f}, {23, 0.42f}};
+	for (auto &e : t) if (e.q == small_prime_value[p]) return (e.s);
+	return (0.45f);
+}
+static inline int z_cost (int p, int off)
+{
+	if (SCORE_Z == 0.0f || off == 0) return (0);
+	float	z = off / search_sigma (p);
+	return ((int) (SCORE_Z * z * z + 0.5f));
+}
+// Oscillate=n,m,a,b: wac-a-mole steps alternate n steps with the search-prime part of the score at a percent and m
+// steps at b percent (instead of SearchScale): first steer the search primes toward balance, then balance the rest.
+int	OSC_N = 0, OSC_M = 0, OSC_A = 100, OSC_B = 100;
+static thread_local int cur_search_scale = -1;	// -1: SearchScale
 #define SCORE_TABLE_HALF 256
 int	SCORE_TABLE[MAX_SEARCH_DEPTH+1][2*SCORE_TABLE_HALF];
 extern int WEIGHT2, WEIGHT2_MAX;
@@ -398,7 +423,7 @@ static int search_prime_cost (int p, int net)
 	if (p == 0) hi = WEIGHT2_MAX, w = WEIGHT2;
 	else hi = SCORE_BAND ? band_hi[p] : 0, w = SEARCH_WEIGHTS[p];
 	int	off = net < lo ? lo - net : net > hi ? net - hi : 0;
-	return (w * off + (p ? SCORE_QUAD * off * off : 0));
+	return (w * off + (p ? SCORE_QUAD * off * off : 0) + z_cost (p, off));
 }
 static void build_score_table ()
 {
@@ -435,7 +460,7 @@ static int multiplier_cost (int mi, int p, int net)
 	}
 	int	off = net < lo ? lo - net : net > hi ? net - hi : 0;
 	int	w = p ? SEARCH_WEIGHTS[p] : WEIGHT2;
-	return (w * off + (p ? SCORE_QUAD * off * off : 0));
+	return (w * off + (p ? SCORE_QUAD * off * off : 0) + z_cost (p, off));
 }
 static void build_multiplier_tables ()
 {
@@ -963,6 +988,9 @@ struct search_stats {
 	long long balance_deficit_sum = 0;	// ... the sum of those deficits
 	long long balance_neg[MAX_SEARCH_DEPTH+1] = {0};	// ... the part of it from each of 2 and the search primes
 	long long min_need[6] = {0};		// BalanceStats: runs by the fewest wac-a-mole primes out of balance they reached 0..4, 5+
+	long long moves = 0;			// BalanceStats: accepted wac-a-mole moves
+	long long move_abs[MAX_SEARCH_DEPTH+1] = {0};	// ... the sum of |change| of the net of 2 and each search prime
+	long long move_sq[MAX_SEARCH_DEPTH+1] = {0};	// ... and of change^2
 };
 
 // State that outlives a single search_state: refind and the search loop create a search_state per known MPFN or power
@@ -1494,7 +1522,8 @@ public:
 			for (int p = 1; p <= SEARCH_DEPTH; p++) search_part += search_score (p, s->get (p));
 			if (WEIGHT2) search_part += search_score (0, s->get2 ());
 		}
-		score += SEARCH_SCALE == 100 ? search_part : search_part * SEARCH_SCALE / 100;
+		int	sscale = cur_search_scale >= 0 ? cur_search_scale : SEARCH_SCALE;
+		score += sscale == 100 ? search_part : search_part * sscale / 100;
 
 		// If we've jacked up the power of one exponent (HYPERPOWER), then give
 		// extra weight to how far out of balance this exponent is.  But once we
@@ -1803,6 +1832,14 @@ public:
 	void data_nets (std::ostream &os);
 	int	wam_count = 0;				// wac_a_mole's steps left when it returned
 	int	wam_min_need = 0;			// BalanceStats: the fewest wac-a-mole primes out of balance after an accepted move
+	void note_move (small_prime_powers &nw) {	// BalanceStats: how an accepted move changed the nets of 2 and the search primes
+		search_stats &st = ctx->stats;
+		st.moves++;
+		for (ID q = 0; q <= SEARCH_DEPTH; q++) {
+			int d = q ? nw.get (q) - net_powers[SEARCH_DEPTH].get (q) : nw.get2 () - net_powers[SEARCH_DEPTH].get2 ();
+			st.move_abs[q] += d < 0 ? -d : d, st.move_sq[q] += d * d;
+		}
+	}
 	int	effective_pow2 = 0;			// Powers of 2 left to generate after 2's sigma chain (set by add2)
 	int	trace_min = 1 << 30, trace_min_step = 0;	// RefindTrace: closest distance to the target's small powers, and when
 	int	trace_distance ();
@@ -4108,6 +4145,7 @@ void search_state::finish_search_untimed ()
 	data_step_base = SETTLE_COUNT - budget;
 	wam_min_need = 1 << 30;
 	result = wac_a_mole (STRATEGY == 2 || STRATEGY == 4, STRATEGY >= 3, budget);
+	cur_search_scale = -1;
 	budget = wam_count;
 	if (BALANCE_STATS && continues == 0) {
 		int	m = result ? 0 : wam_min_need;
@@ -4442,6 +4480,11 @@ int search_state::wac_a_mole (
 
 // RepairNow=1: repair medium conflicts as soon as the last step created one, not at the next periodic check
 
+		if (OSC_N) {		// Oscillate: this step's phase
+			int	step = data_step_base + settle - count;
+			int	sc = step % (OSC_N + OSC_M) < OSC_N ? OSC_A : OSC_B;
+			if (sc != cur_search_scale) { cur_search_scale = sc; score1.score_it (&net_powers[SEARCH_DEPTH]); }
+		}
 		if (CONFLICT_STATS) conflict_stats_step (cstats_step = settle - count + 1);
 		if (HISTOGRAM_FILE[0]) {
 			int	step = data_step_base + settle - count;
@@ -4710,6 +4753,7 @@ int search_state::wac_a_mole (
 			if (use_it) {
 //GW - we should do another trial power going in the opposite direction (to save memcpys)
 				memcpy (small_powers+WAC_A_MOLE_LIMIT, trial_small_powers+WAC_A_MOLE_LIMIT, NUM_SEMI_SMALL_PRIMES*sizeof (unsigned char));
+				if (BALANCE_STATS) note_move (trial_net_powers);
 				net_powers[SEARCH_DEPTH] = trial_net_powers;
 				score1 = score2;
 				small_powers[p] = (unsigned char) new_power;
@@ -4719,6 +4763,7 @@ int search_state::wac_a_mole (
 		}
 		if (BEST_OF && best_valid && !applied) {
 			memcpy (small_powers+WAC_A_MOLE_LIMIT, best_semis+WAC_A_MOLE_LIMIT, NUM_SEMI_SMALL_PRIMES*sizeof (unsigned char));
+			if (BALANCE_STATS) note_move (best_net);
 			net_powers[SEARCH_DEPTH] = best_net;
 			score1 = best_score;
 			small_powers[best_p] = (unsigned char) best_new_power;
@@ -5032,6 +5077,19 @@ int __cdecl main (int argc, char *argv[])
 	WEIGHT2_MAX = IniGetInt (INI_FILE, "Weight2Max", WEIGHT2_MAX);
 	SCORE_BAND = IniGetInt (INI_FILE, "ScoreBand", 0);
 	SCORE_QUAD = IniGetInt (INI_FILE, "ScoreQuad", 0);
+	{	char	buf[200];
+		IniGetString (INI_FILE, "ScoreZ", buf, sizeof (buf), "0");
+		SCORE_Z = (float) atof (buf);
+		IniGetString (INI_FILE, "SearchSigma", buf, sizeof (buf), "");
+		int p = 0;
+		for (char *q = buf; *q && p <= MAX_SEARCH_DEPTH; p++) {
+			SEARCH_SIGMA[p] = (float) atof (q);
+			while (*q && *q != ',') q++;
+			if (*q == ',') q++;
+		}
+		IniGetString (INI_FILE, "Oscillate", buf, sizeof (buf), "");
+		if (buf[0]) sscanf (buf, "%d,%d,%d,%d", &OSC_N, &OSC_M, &OSC_A, &OSC_B);
+	}
 	build_score_table ();
 	{	char	mults[100];
 		IniGetString (INI_FILE, "ScoreMultipliers", mults, sizeof (mults), "auto");
@@ -5278,7 +5336,15 @@ void printSearchSummary (
 		}
 		std::cout << "); runs by fewest primes out of balance 0/1/2/3/4/5+";
 		for (int d = 0; d < 6; d++) std::cout << (d ? "/" : " ") << after.min_need[d] - before.min_need[d];
-		std::cout << '\n' << std::flush;
+		long long nm = after.moves - before.moves;
+		std::cout << "; per move (mean |change|, rms) of";
+		for (ID q = 0; q <= SEARCH_DEPTH; q++) {
+			std::ostringstream m;
+			m << std::fixed << std::setprecision (3) << (nm ? (double) (after.move_abs[q] - before.move_abs[q]) / nm : 0.0) << ','
+			  << (nm ? sqrt ((double) (after.move_sq[q] - before.move_sq[q]) / nm) : 0.0);
+			std::cout << ' ' << prime_database.get_prime_string (q) << ':' << m.str ();
+		}
+		std::cout << " (" << nm << " moves)\n" << std::flush;
 	}
 	if (CONTINUE_AFTER_BALANCE)
 		std::cout << what << " continuing: " << after.rebalanced - before.rebalanced << " more balanced states ("
@@ -6214,6 +6280,8 @@ void commit_stats (
 	st.balance_deficit_sum += u.balance_deficit_sum;
 	for (int d = 0; d <= MAX_SEARCH_DEPTH; d++) st.balance_neg[d] += u.balance_neg[d];
 	for (int d = 0; d < 6; d++) st.min_need[d] += u.min_need[d];
+	st.moves += u.moves;
+	for (int d = 0; d <= MAX_SEARCH_DEPTH; d++) st.move_abs[d] += u.move_abs[d], st.move_sq[d] += u.move_sq[d];
 	if (STATS != 0 && st.statscount >= STATS) {
 		out << "Good: " << st.loop_free << " / " << st.good;
 		if (SEARCH_LOOPS && st.badin > 0) out << ", delooped: " << st.delooped << " / " << st.badin;
