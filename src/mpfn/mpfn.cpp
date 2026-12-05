@@ -3414,7 +3414,7 @@ bool search_state::winner ()
 		return (false);
 	}
 	*ctx->out << "\n\n";
-	if (NUM_KNOWN_MPFNS && isNewMPFN ()) *ctx->out << "Possible new ";
+	if (SEARCHING && isNewMPFN ()) *ctx->out << "Possible new ";   // (only when searching: -v and -r list known MPFNs; an empty mpfn.srt makes every find possibly new)
 	*ctx->out << "MPFN:\n";
 	*ctx->out << net_powers[SEARCH_DEPTH].multiplier();
 	if (SEARCHING) {
