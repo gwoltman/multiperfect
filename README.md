@@ -226,8 +226,10 @@ outcome (E lines), for fitting the scoring function.
 
 `RefindTrace=1` (with `-r`) adds a line per known MPFN after wac-a-mole: whether it found it, whether it balanced,
 the closest it came to the MPFN's small-prime powers (sum of |difference|) and when, and the primes still different at
-the end. `SelfFeed=1` lets a wac-a-mole move choose any power that balances a prime whose sigma chains feed back into
-it (127^5 or 127^6, since sigma(127^6) contains 127); it made no difference to refind recall (docs/PLAN.md).
+the end. `SelfFeed` changes how a wac-a-mole move picks the power of a prime whose sigma chains feed back into it
+(sigma(127^6) contains 127, so 127^5 and 127^6 can both balance it). 0 (default) moves to old + net; 1 moves to the smallest power
+that really balances the prime (old + net corrected for the old power's own feed); 2 and 3 use the first and second alternate
+power when there is one. The earlier random choice among balancing powers made no difference to refind recall (docs/PLAN.md).
 
 `Threads=N` in `mpfn.ini` runs the search on N worker threads (default 1, the
 original sequential search). Each node of the search tree at depth `SplitDepth`

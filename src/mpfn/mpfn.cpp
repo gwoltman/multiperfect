@@ -341,9 +341,14 @@ int	PERTURBATE_AMOUNT = 3;			// PerturbateAmount=a: a kick adds a powers (negati
 int	FIRST_BEST_TRIALS = 3;
 int	SEARCH_LOOPS = 1;
 int	MUST_FIX_SELF = 1;
-// SelfFeed=1: when wac-a-mole balances a prime p whose sigma chains feed back into p (sigma(127^6) contains 127), choose at
-// random among all exponents e that balance it (e - own(e) is the same), not only old power + net power.  Without this,
-// 127^6 is never chosen when 127^5 also balances, and MPFNs that need it are found only by chance.
+// SelfFeed: how wac-a-mole picks p's new power when p's own sigma chains feed back into p (sigma(127^6) contains 127).
+// p is balanced by exponent e when e - own(e) == G, where own(e) is the number of p's in sigma(p^e) and G = old + net - own(old)
+// is the number of p's all the other chains generate.  The legacy move old + net is exact only when own(new) == own(old).
+//   SelfFeed=0 (default): the legacy move, old power + net power.
+//   SelfFeed=1: the smallest exponent that balances p (the legacy move corrected for own(old)).
+//   SelfFeed=2: the first alternate exponent that balances p, if there is one (else as 1).
+//   SelfFeed=3: the second alternate, if there is one (else as 2).
+// Without an alternate, 127^6 is never chosen when 127^5 also balances, and MPFNs that need it are found only by chance.
 // MoleWeight=m and SearchScale=s (percent): wac-a-mole's score is m * (wac-a-mole primes out of balance) +
 // s/100 * (the search-prime penalty: SearchWeights / Weight2 / ScoreMultipliers).  Defaults: m = 2 at SearchDepth <= 7, else
 // 1 (the original scoring), and s = 100.  m = 2 re-finds 8-17% more known MPFNs at 2^250..2^300 at depths 5-6, 1.5% more at
@@ -354,6 +359,7 @@ int	SELF_FEED = 0;
 const int SELF_FEED_MAX_POWER = 64;
 int8_t	self_feed_own[MAX_SMALL_PRIMES][SELF_FEED_MAX_POWER];	// Power of p in sigma(p^e)'s chain; -1 when there is no chain
 bool	self_feeding_prime[MAX_SMALL_PRIMES];			// Some chain of p contains p
+int8_t	self_feed_tab[MAX_SMALL_PRIMES][SELF_FEED_MAX_POWER];	// SelfFeed >= 1: exponent to use when the other chains generate G p's; -1 when none
 int	SUBST_MIN = 6;
 int	SUBST_MAX = 11;
 int	PRINT3 = 1;
@@ -977,6 +983,7 @@ struct search_stats {
 	long long pack_skipped = 0;		// ... leaves skipped (a search prime did not fit, a chain was missing, or no settling)
 	long long kicks = 0;			// Kicks wanted (a kick's turn came; never reset)
 	long long kicks_guarded = 0;		// ... skipped or shrunk because some net field would overflow
+	long long self_feed_changes = 0;	// SelfFeed >= 1: moves whose exponent differs from the legacy old + net
 	long long nets_at_limit = 0;		// Semi fixes and wac-a-mole moves that read a net at its field's limit (checked exactly)
 	long long nets_wrapped = 0;		// ... whose exact net did not fit the field (used instead of the wrapped one)
 	long long nets_wrap_missed = 0;		// Fixes and moves wanting a missing chain whose exact net differed (a wrap that skipped the limit)
@@ -4590,7 +4597,10 @@ int search_state::wac_a_mole (
 				conflict_count = 1;
 				continue;
 			}
-			if (!perturbed && new_power > 0) new_power = self_feed_power (p, old_power, new_power);
+			if (!perturbed && new_power > 0) {
+				new_power = self_feed_power (p, old_power, new_power);
+				if (new_power < 0) { conflict_count = 1; continue; }
+			}
 			hist_tried (p, new_power);
 
 			// A move past the chain database (usually after a kick raised p) is skipped rather than ending the run
@@ -4667,7 +4677,14 @@ int search_state::wac_a_mole (
 				if (score1.get_num_needing_work () == 0) break;
 				else continue;
 			}
-			if (!perturbed && new_power > 0) new_power = self_feed_power (p, old_power, new_power);
+			if (!perturbed && new_power > 0) {
+				new_power = self_feed_power (p, old_power, new_power);
+				if (new_power < 0) {
+					conflict_count = 1;
+					if (score1.get_num_needing_work () == 0) break;
+					else continue;
+				}
+			}
 			hist_tried (p, new_power);
 
 // Create a trial small_powers and net_powers for us to evaluate
@@ -4783,8 +4800,9 @@ int search_state::wac_a_mole (
 	}
 }
 
-// SelfFeed: new_power balances p unless p's own chains feed p.  The other chains generate G = new_power - own(old_power)
-// p's, and any e with e - own(e) == G balances p too (127^5 and 127^6 when G is 5).  Pick one of them at random.
+// SelfFeed >= 1: new_power = old + net balances p only if own(new) == own(old).  The other chains generate
+// G = new_power - own(old_power) p's; self_feed_tab holds the exponent to use for G.  Returns -1 when G < 0 (no exponent can
+// balance p), else the exponent (the legacy new_power when the table has none, or when it would not move p).
 int search_state::self_feed_power (
 	ID	p,
 	int	old_power,
@@ -4792,12 +4810,12 @@ int search_state::self_feed_power (
 {
 	if (!SELF_FEED || !self_feeding_prime[p] || old_power >= SELF_FEED_MAX_POWER) return (new_power);
 	int	G = new_power - self_feed_own[p][old_power];
-	int	cands[8], n = 0;
-	for (int e = (G > 1 ? G : 1); e <= G + 4 && e < SELF_FEED_MAX_POWER && n < 8; e++)
-		if (self_feed_own[p][e] >= 0 && e - self_feed_own[p][e] == G) cands[n++] = e;
-	if (n == 0) return (new_power);
-	if (n == 1) return (cands[0]);
-	return (cands[ctx->rs.next255 () % n]);
+	if (G < 0) return (-1);
+	if (G >= SELF_FEED_MAX_POWER) return (new_power);
+	int	e = self_feed_tab[p][G];
+	if (e < 0 || e == old_power) return (new_power);
+	if (e != new_power) ctx->stats.self_feed_changes++;
+	return (e);
 }
 
 // RefindTrace: how far the small primes' powers are from the MPFN being refound (sum of |difference|)
@@ -4828,10 +4846,10 @@ void search_state::fix_locked_primes (
 			net_powers[SEARCH_DEPTH].sub (sc->get_small_powers ());
 		}
 		new_power = old_power + more_power;
+		if (new_power > 0) new_power = self_feed_power (p, old_power, new_power);	// -1: no exponent balances p
 		if (new_power <= 0)
 			new_power = 0;
 		else {
-			new_power = self_feed_power (p, old_power, new_power);
 			sc = prime_database.carefully_get_sigma_chain (p, new_power);
 			if (sc == NULL) new_power = 0;
 			else net_powers[SEARCH_DEPTH].add (sc->get_small_powers ());
@@ -5382,6 +5400,7 @@ void printSearchSummary (
 				  << " (" << after.kicks_guarded - before.kicks_guarded << " guarded)";
 		if (OVERFLOW_CHECK)
 			std::cout << "; overflowing moves " << after.moves_overflowed - before.moves_overflowed << " of " << after.moves_checked - before.moves_checked;
+		if (SELF_FEED) std::cout << "; self-feed moves changed " << after.self_feed_changes - before.self_feed_changes;
 		if (after.nets_at_limit != before.nets_at_limit)
 			std::cout << "; nets at a field limit " << after.nets_at_limit - before.nets_at_limit << " ("
 				  << after.nets_wrapped - before.nets_wrapped << " wrapped)";
@@ -5591,6 +5610,17 @@ void readSigmaChainsDatabase (
 			sigma_chain *sc = prime_database.carefully_get_sigma_chain (id, e);
 			self_feed_own[id][e] = sc ? (int8_t) sc->get_small_powers ()->get (id) : -1;
 			if (self_feed_own[id][e] > 0) self_feeding_prime[id] = true;
+		}
+
+// SelfFeed >= 1: for each G, the exponents e (smallest first) with e - own(e) == G; mode 1 takes the first, mode 2 the
+// first alternate, mode 3 the second alternate (each falling back to the previous mode when there is none).
+		for (int G = 0; G < SELF_FEED_MAX_POWER; G++) {
+			int	list[SELF_FEED_MAX_POWER], n = 0;
+			for (int e = 0; e < SELF_FEED_MAX_POWER; e++)
+				if (self_feed_own[id][e] >= 0 && e - self_feed_own[id][e] == G) list[n++] = e;
+			int	pick = SELF_FEED >= 3 ? 2 : SELF_FEED == 2 ? 1 : 0;
+			if (pick >= n) pick = n - 1;
+			self_feed_tab[id][G] = (int8_t) (n ? list[pick] : -1);
 		}
 	}
 
@@ -6276,6 +6306,7 @@ void commit_stats (
 	st.pack_skipped += u.pack_skipped;
 	st.kicks += u.kicks;
 	st.kicks_guarded += u.kicks_guarded;
+	st.self_feed_changes += u.self_feed_changes;
 	st.nets_at_limit += u.nets_at_limit;
 	st.nets_wrapped += u.nets_wrapped;
 	st.nets_wrap_missed += u.nets_wrap_missed;
