@@ -455,6 +455,10 @@ fitted tables, window 8, 32 threads, seed 20261115; runs/bestfirst_eval_160-169.
   wac-a-mole powers and more medium primes are found less often.
   * SelfFeed=1 (choose any power that balances a self-feeding prime, not only old + net) changed nothing: 0.157 vs
     0.152 for the self-feeding MPFNs over 300 seeds. The obvious move is not what is missing.
+    (That first SelfFeed never took effect: the own-prime counts were read straight from get(), which includes the field's
+    zero point (and an int8 overflow for the wide fields), so almost every prime looked self-feeding and no exponent ever
+    matched.  Fixed with the table-driven SelfFeed=1..3; refind recall over 2 seeds, 6819 MPFNs: SelfFeed=0 50.55%,
+    1 50.19%, 2 and 3 48.64%.  There are no third alternates, so 3 equals 2.)
   * RefindTrace=1 shows two failure regimes. Below 2^150 the never-found runs balance early at another state: in
     one pass 192 of 427 found a different MPFN, 158 balanced at a non-MPFN about 11 powers from the target. Above
     2^250, 56 of 60 never balance at all (closest approach a median 32 from the target): convergence, not hiding.

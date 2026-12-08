@@ -357,7 +357,7 @@ int	MOLE_WEIGHT = 1;
 int	SEARCH_SCALE = 100;
 int	SELF_FEED = 0;
 const int SELF_FEED_MAX_POWER = 64;
-int8_t	self_feed_own[MAX_SMALL_PRIMES][SELF_FEED_MAX_POWER];	// Power of p in sigma(p^e)'s chain; -1 when there is no chain
+int16_t	self_feed_own[MAX_SMALL_PRIMES][SELF_FEED_MAX_POWER];	// Power of p in sigma(p^e)'s chain; -1 when there is no chain
 bool	self_feeding_prime[MAX_SMALL_PRIMES];			// Some chain of p contains p
 int8_t	self_feed_tab[MAX_SMALL_PRIMES][SELF_FEED_MAX_POWER];	// SelfFeed >= 1: exponent to use when the other chains generate G p's; -1 when none
 int	SUBST_MIN = 6;
@@ -5606,9 +5606,13 @@ void readSigmaChainsDatabase (
 	for (id = 1; id < NUM_SMALL_PRIMES; id++) {
 		self_feeding_prime[id] = false;
 		self_feed_own[id][0] = 0;
+		// A chain starts its own prime's field at -e (setInitial) and get() includes the field's zero point, so the chain's
+		// own-prime count is get() + e - zero.  Take the zero point from sigma(p^1), which never feeds p.
+		sigma_chain *sc1 = prime_database.carefully_get_sigma_chain (id, 1);
+		int zero = sc1 ? sc1->get_small_powers ()->get (id) + 1 : 0;
 		for (int e = 1; e < SELF_FEED_MAX_POWER; e++) {
 			sigma_chain *sc = prime_database.carefully_get_sigma_chain (id, e);
-			self_feed_own[id][e] = sc ? (int8_t) sc->get_small_powers ()->get (id) : -1;
+			self_feed_own[id][e] = (sc && sc1) ? (int16_t) (sc->get_small_powers ()->get (id) + e - zero) : -1;
 			if (self_feed_own[id][e] > 0) self_feeding_prime[id] = true;
 		}
 
