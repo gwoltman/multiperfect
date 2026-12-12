@@ -365,6 +365,7 @@ struct prime_info {
 	struct prime_info *sigma_p[10];
 	short	sigma_power[10];
 	short	is_medium;
+	short	visiting;	// is_medium is walking through this prime (sigma chains can form a cycle)
 	char	prime[4];
 };
 
@@ -384,6 +385,9 @@ static int is_medium (struct prime_info *ptr)
 {
 	int	i, j;
 	if (ptr->is_medium) return (1);
+	// The chains of p^a and q^b can each contain the other prime, which would recurse forever.
+	if (ptr->visiting) return (0);
+	ptr->visiting = 1;
 	// Number is a medium if it is on the sigma chain of two other medium numbers
 	j = 0;
 	for (i = 0; i < 10; i++) {
@@ -392,10 +396,12 @@ static int is_medium (struct prime_info *ptr)
 			if (j == 0) j = 1;
 			else {
 				ptr->is_medium = 1;
+				ptr->visiting = 0;
 				return (1);
 			}
 		}
 	}
+	ptr->visiting = 0;
 	return (0);
 }
 
@@ -416,6 +422,7 @@ static struct prime_info *lookup (const char *p) {
 		ptr->sigma_p[i] = NULL;
 		ptr->sigma_power[i] = 0;
 	}
+	ptr->visiting = 0;
 	ptr->is_medium = (strlen (p) <= 3) || isSmallPrime1 (atoi (p));
 	strcpy (ptr->prime, p);
 	ptr->next = phash[h];
