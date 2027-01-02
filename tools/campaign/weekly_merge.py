@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from campaign_lib import CAMP, REPO, RUNS, log, prefix_key, sync_new_file, terms_from_db, verified  # noqa: E402
+from campaign_lib import CAMP, REPO, RUNS, log, sp_run, prefix_key, sync_new_file, terms_from_db, verified  # noqa: E402
 
 PY = sys.executable
 BUILD = REPO / "build" / "Release"
@@ -31,7 +31,7 @@ class Fail(Exception):
 
 
 def run(cmd, cwd=REPO, ok=(0,), capture=True, timeout=None):
-    r = subprocess.run([str(c) for c in cmd], cwd=cwd, capture_output=capture, text=True, timeout=timeout)
+    r = sp_run([str(c) for c in cmd], cwd=cwd, capture_output=capture, text=True, timeout=timeout)
     if r.returncode not in ok:
         raise Fail(f"command failed ({r.returncode}): {' '.join(map(str, cmd))[:150]}\n{(r.stdout or '')[-600:]}\n{(r.stderr or '')[-600:]}")
     return r
@@ -85,9 +85,9 @@ def rebuild_chains168():
     d.mkdir(parents=True)
     shutil.copy2(DATA / "chains", d / "chains")
     with open(d / "chains.tmp", "w") as f:
-        subprocess.run([str(BUILD / "massage.exe")], cwd=d, stdout=f, check=True, timeout=1800)
+        sp_run([str(BUILD / "massage.exe")], cwd=d, stdout=f, check=True, timeout=1800)
     with open(d / "chains168.db", "w") as f:
-        subprocess.run([str(BUILD / "massage1.exe")], cwd=d, stdout=f, check=True, timeout=1800)
+        sp_run([str(BUILD / "massage1.exe")], cwd=d, stdout=f, check=True, timeout=1800)
     shutil.copy2(d / "chains168.db", DATA / "chains168.db")
 
 
@@ -103,7 +103,7 @@ def refit(chains_changed):
             shutil.copy2(CAMP / "assets" / "layout.txt", d / "layout.txt")
             (d / "mpfn.ini").write_text("Layout=layout.txt\nSubstFile=subst19.db\n")
         (d / "chains.db").unlink(missing_ok=True)
-        subprocess.run([str(BUILD / exe), "-C", "chains.db"], cwd=d, capture_output=True, timeout=1800)
+        sp_run([str(BUILD / exe), "-C", "chains.db"], cwd=d, capture_output=True, timeout=1800)
         if not (d / "chains.db").exists():
             raise Fail(f"{exe} -C produced no chains.db")
         run([PY, REPO / "tools" / "heuristic_stats.py", "--chains", d / "chains.db", *extra,
@@ -193,7 +193,7 @@ def main():
         merge(args)
     except Exception as e:  # noqa: BLE001
         log(f"merge FAILED, reverting data/ and tests/: {e}")
-        subprocess.run(["git", "checkout", "--", "data", "tests"], cwd=REPO)
+        sp_run(["git", "checkout", "--", "data", "tests"], cwd=REPO)
     finally:
         lock.unlink(missing_ok=True)
 

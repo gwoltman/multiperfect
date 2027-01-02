@@ -21,6 +21,20 @@ CAMP = Path(os.environ.get("CAMP_DIR", RUNS / "campaign"))
 NEW_FILE = Path(os.environ.get("NEW_FILE", MULTIP / "new!"))
 DB_FILE = Path(os.environ.get("DB_FILE", REPO / "data" / "mpfn.db"))
 
+if sys.stdout is None:          # pythonw.exe has no console
+    sys.stdout = open(os.devnull, "w")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w")
+NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def sp_run(*a, **k):
+    """subprocess.run that never opens a console window."""
+    k.setdefault("stdin", subprocess.DEVNULL)
+    k.setdefault("creationflags", NOWIN)
+    return subprocess.run(*a, **k)
+
+
 sys.path.insert(0, str(TOOLS))
 from verify_mpfn import check_entry  # noqa: E402
 
@@ -141,6 +155,6 @@ def sync_new_file(logpaths, extra_known=()):
 
 
 def powershell(cmd):
-    r = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd],
+    r = sp_run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd],
                        capture_output=True, text=True)
     return r.stdout

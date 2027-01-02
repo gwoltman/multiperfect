@@ -5,6 +5,8 @@ param([string]$Python = "")
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $Python) { $Python = (Get-Command python.exe).Source }
+$pyw = Join-Path (Split-Path $Python) "pythonw.exe"      # windowless interpreter: no console pop-ups
+if (Test-Path $pyw) { $Python = $pyw }
 $user = "$env:USERDOMAIN\$env:USERNAME"
 
 # Conductor: every 10 minutes, at logon, and (elevated only) at boot with S4U = runs with nobody logged on.
